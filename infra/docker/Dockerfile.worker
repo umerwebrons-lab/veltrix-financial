@@ -1,0 +1,17 @@
+FROM node:20-alpine AS base
+RUN apk add --no-cache libc6-compat
+WORKDIR /app
+
+FROM base AS deps
+COPY package.json package-lock.json* ./
+RUN npm ci --legacy-peer-deps
+
+FROM base AS runner
+ENV NODE_ENV=production
+RUN addgroup --system --gid 1001 nodejs
+RUN adduser --system --uid 1001 worker
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN chown -R worker:nodejs /app
+USER worker
+CMD ["npx", "tsx", "src/worker/index.ts"]
