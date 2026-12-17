@@ -5,17 +5,11 @@ import { Panel, PageHeader, EmptyState, ButtonLink } from "@/components/ui/primi
 // Temporary during development: routes whose module hasn't shipped yet.
 // Each entry is deleted when its real route is added (real routes take precedence).
 const PENDING: Record<string, { title: string; milestone: string }> = {
-  subscriptions: { title: "Subscriptions", milestone: "M2 — Financial database" },
-  invoices: { title: "Invoices", milestone: "M2/M3 — Financial database and invoice intelligence" },
-  payments: { title: "Payments", milestone: "M2 — Financial database" },
-  vendors: { title: "Vendors", milestone: "M2 — Financial database" },
   renewals: { title: "Renewals", milestone: "M4 — Renewal engine" },
   approvals: { title: "Approvals", milestone: "M4 — Renewal engine and approvals" },
   budgets: { title: "Budgets", milestone: "M5 — Analytics" },
   reports: { title: "Reports", milestone: "M5 — Analytics" },
   "ai-usage": { title: "AI usage", milestone: "M3 — Invoice intelligence" },
-  team: { title: "Team", milestone: "M2 — team management" },
-  settings: { title: "Settings", milestone: "M2 — organization settings" },
   notifications: { title: "Notifications", milestone: "M4 — Renewal engine" },
 };
 

@@ -11,3 +11,7 @@
 9. **Rounding**: postings round half-up to the currency's minor units; aggregates use banker's rounding.
 10. **Corrections** never overwrite: void and re-enter, reverse and re-allocate, or close and reopen the price row. Every financial mutation is audited in the same transaction.
 11. **Spend recognition** (reports): *actual* = verified payments (minus confirmed refunds) by payment date; *billed* = approved invoices by invoice date; *forecast* = open renewal occurrences by scheduled date.
+12. **Duplicate invoices**: one live (non-void) invoice per vendor + normalized number. Normalization uppercases and strips whitespace and `- _ / . #`, so `INV-001`, `inv 001` and `INV/001` collide. Enforced by the `invoices_dup_uq` partial index as well as the service.
+13. **Allocation headroom**: a new allocation may take at most *outstanding − active allocations of pending payments*, so two unverified payments can't jointly over-cover an invoice. Failing or reversing a payment releases its allocations.
+14. **No future-dated payments**: a payment date later than tomorrow (UTC) is rejected. Money that hasn't moved is a forecast, not a payment.
+15. **Locks**: disputed invoices take no payments; invoices with active allocations or approved credits can't be voided; verified payments with non-void refunds can't be reversed; base currency is locked once invoices, payments or prices exist; vendors with live subscriptions can't be archived; the last active owner can't be demoted or suspended.

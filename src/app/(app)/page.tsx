@@ -76,7 +76,9 @@ export default async function DashboardPage() {
           <PanelHeader title="Upcoming renewals" description="Cancel before the notice deadline to avoid being billed."
             actions={<Link href="/renewals" className="text-[13px] font-medium text-primary hover:underline">Renewal planner</Link>} />
           {d.upcoming.length === 0 ? (
-            <EmptyState title="No renewals scheduled" body="Add a subscription with its billing cycle and Veltrix will schedule every renewal." action={<ButtonLink href="/subscriptions/new" variant="secondary">Add subscription</ButtonLink>} />
+            p.activeSubscriptions > 0
+              ? <EmptyState title="No renewals scheduled yet" body="Renewal scheduling from each subscription's billing terms arrives with the renewal engine (M4)." action={<ButtonLink href="/subscriptions" variant="secondary">View subscriptions</ButtonLink>} />
+              : <EmptyState title="No renewals scheduled" body="Add a subscription with its billing cycle so its renewals can be scheduled." action={<ButtonLink href="/subscriptions/new" variant="secondary">Add subscription</ButtonLink>} />
           ) : (
             <ul className="divide-y divide-line-soft">
               {d.upcoming.map((r) => {

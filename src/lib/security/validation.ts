@@ -33,3 +33,6 @@ export function sanitizePagination(
   const l = Math.min(maxLimit, Math.max(1, Math.floor(Number(limit) || 50)));
   return { page: p, limit: l };
 }
+
+export const isUuid = (value: string | undefined | null): value is string =>
+  !!value && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
