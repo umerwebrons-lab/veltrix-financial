@@ -8,8 +8,9 @@ import { VendorFields } from "../VendorFields";
 
 export const metadata: Metadata = { title: "Add vendor" };
 
-export default async function NewVendorPage() {
+export default async function NewVendorPage({ searchParams }: { searchParams: Promise<{ name?: string }> }) {
   const s = await requirePageSession("vendor:write");
+  const { name } = await searchParams;
   const [currencies, refs] = await Promise.all([listCurrencies(), listReferenceOptions(s.organizationId)]);
   return (
     <>
@@ -17,7 +18,7 @@ export default async function NewVendorPage() {
       <Panel className="max-w-3xl p-6">
         <ActionForm action={createVendorAction} submitLabel="Add vendor" pendingLabel="Adding…"
           footer={<ButtonLink href="/vendors" variant="ghost">Cancel</ButtonLink>}>
-          <VendorFields currencies={currencies} categories={refs.categories} baseCurrency={s.baseCurrency} withAliases />
+          <VendorFields v={typeof name === "string" ? { name: name.slice(0, 200) } : undefined} currencies={currencies} categories={refs.categories} baseCurrency={s.baseCurrency} withAliases />
         </ActionForm>
       </Panel>
     </>

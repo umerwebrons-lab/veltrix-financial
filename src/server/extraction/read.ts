@@ -41,9 +41,19 @@ export async function pdfText(bytes: Uint8Array): Promise<{ text: string; pages:
   }
 }
 
+const MAX_RENDER_SIDE = 2600; // pixels; a PDF page can declare an arbitrarily large size
+
 /** Renders one PDF page to PNG (used for OCR and for the review preview). */
-export async function renderPdfPage(bytes: Uint8Array, page: number, scale = 2): Promise<Buffer> {
+export async function renderPdfPage(bytes: Uint8Array, page: number, wantedScale = 2): Promise<Buffer> {
   const { renderPageAsImage } = await import("unpdf");
+  const pdf = await loadPdf(bytes);
+  let scale = wantedScale;
+  try {
+    const vp = (await pdf.getPage(page)).getViewport({ scale: 1 });
+    scale = Math.min(wantedScale, MAX_RENDER_SIDE / Math.max(vp.width, vp.height));
+  } finally {
+    await closePdf(pdf);
+  }
   const png = await renderPageAsImage(new Uint8Array(bytes), page, {
     canvasImport: () => import("@napi-rs/canvas"),
     scale,

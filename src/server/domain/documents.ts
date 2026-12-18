@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { documents, documentExtractions, extractionFields, invoices, vendors, vendorTemplates, users, memberships } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { getStore, buildStorageKey } from "@/lib/storage";
-import { sniffType, sha256Hex, safeDisplayName, scanForMalware, MAX_UPLOAD_BYTES, MAX_PDF_PAGES, ACCEPTED_TYPES } from "@/lib/files";
+import { sniffType, sha256Hex, safeDisplayName, scanForMalware, imageDimensions, MAX_IMAGE_PIXELS, MAX_UPLOAD_BYTES, MAX_PDF_PAGES, ACCEPTED_TYPES } from "@/lib/files";
 import { log as logger } from "@/lib/logger";
 import { toDecimal } from "@/lib/money";
 import { pdfInfo } from "@/server/extraction/read";
@@ -43,6 +43,12 @@ export async function uploadDocument(actor: Actor, input: { filename: string; by
       throw new DomainError("invalid", "This PDF can't be opened. It may be damaged or password-protected.");
     }
     if (pageCount > MAX_PDF_PAGES) throw new DomainError("invalid", `PDFs can have up to ${MAX_PDF_PAGES} pages.`);
+  }
+
+  if (type !== "application/pdf") {
+    const dim = imageDimensions(bytes, type);
+    if (!dim?.width || !dim.height) throw new DomainError("invalid", "This image can't be opened. It may be damaged.");
+    if (dim.width * dim.height > MAX_IMAGE_PIXELS) throw new DomainError("invalid", "This image is too large. Use a smaller scan or a PDF.");
   }
 
   let scan;

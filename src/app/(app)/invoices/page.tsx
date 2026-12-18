@@ -27,7 +27,10 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <PageHeader title="Invoices" description="Bills received from vendors. An invoice is what you owe, not proof that it was paid."
-        actions={canWrite && <ButtonLink href="/invoices/new">Add invoice</ButtonLink>} />
+        actions={<>
+          {can(s, "document:upload") && <ButtonLink href="/documents" variant="secondary">Upload files</ButtonLink>}
+          {canWrite && <ButtonLink href="/invoices/new">Add invoice</ButtonLink>}
+        </>} />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-5 py-3">
           <FilterTabs base="/invoices" current={filter} keep={{ q: sp.q, vendor: vendorId }} items={INVOICE_FILTERS.map((k) => ({ key: k, label: LABELS[k] }))} />

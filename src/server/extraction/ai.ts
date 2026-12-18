@@ -168,7 +168,7 @@ export async function reserveBudget(p: { organizationId: string; documentId: str
     if (p.provider === "cloudflare") {
       const [[acct], [org]] = await Promise.all([sumWhere(false), sumWhere(true)]);
       const used = Number(acct?.n ?? 0), orgUsed = Number(org?.n ?? 0);
-      if (used + p.estimate > accountDailyNeuronLimit()) reason = `Daily free AI allocation reached (${used.toLocaleString("en-US")} of ${accountDailyNeuronLimit().toLocaleString("en-US")} neurons). It resets at 00:00 UTC.`;
+      if (used + p.estimate > accountDailyNeuronLimit()) reason = "The free daily AI allocation is used up. It resets at 00:00 UTC.";
       else if (orgUsed + p.estimate > p.settings.dailyNeuronLimit) reason = `This organization's daily AI limit is reached (${orgUsed.toLocaleString("en-US")} of ${p.settings.dailyNeuronLimit.toLocaleString("en-US")} neurons). It resets at 00:00 UTC.`;
     }
     const [ev] = await tx.insert(aiUsageEvents).values({

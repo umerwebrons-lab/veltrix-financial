@@ -27,7 +27,16 @@ function signed(raw: string, currency: string): Decimal | null {
   return d ? (neg ? d.neg() : d) : null;
 }
 
-export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscriptions, categories, currencies, today, cancelHref }: {
+/** Extras for reviewing an uploaded document. Empty values stay empty (no "today" or default-currency fallback). */
+export type ReviewInfo = {
+  /** Why a field needs checking, keyed by input name. */
+  warnings: Record<string, string>;
+  /** Total as printed on the document, compared with the form's total. */
+  documentTotal: string | null;
+  currencyRead: boolean;
+};
+
+export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscriptions, categories, currencies, today, cancelHref, review }: {
   action: (s: ActionState, f: FormData) => Promise<ActionState>;
   submitLabel: string;
   initial?: Initial;
@@ -37,10 +46,11 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
   currencies: { code: string; name: string }[];
   today: string;
   cancelHref: string;
+  review?: ReviewInfo;
 }) {
   const [vendorId, setVendorId] = useState(initial.vendorId ?? "");
   const vendor = vendors.find((v) => v.id === vendorId);
-  const [currency, setCurrency] = useState(initial.currency ?? vendor?.defaultCurrency ?? currencies[0]?.code ?? "USD");
+  const [currency, setCurrency] = useState(initial.currency ?? (review ? "" : vendor?.defaultCurrency ?? currencies[0]?.code ?? "USD"));
   const [categoryId, setCategoryId] = useState(initial.categoryId ?? vendor?.defaultCategoryId ?? "");
   const [lines, setLines] = useState<Line[]>(() =>
     initial.lines?.length ? initial.lines.map((l) => ({ key: nextKey++, description: l.description, quantity: trimZeros(l.quantity), unitAmount: trimZeros(l.unitAmount) })) : [blank()]);
@@ -64,7 +74,11 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
     return { lineTotals, subtotal, total: subtotal.minus(d ?? 0).plus(t ?? 0), ok };
   }, [lines, discount, tax, currency]);
 
-  const fmt = (d: Decimal) => formatMoney(d.toFixed(minorUnits(currency)), currency);
+  const fmt = (d: Decimal) => (currency ? formatMoney(d.toFixed(minorUnits(currency)), currency) : d.toFixed(2));
+  const w = review?.warnings ?? {};
+  const warnClass = (k: string) => (w[k] ? "border-warning-ink/50 bg-warning-soft/40" : undefined);
+  const describedBy = (k: string) => (w[k] ? `${k}-warning` : undefined);
+  const totalDiffers = !!review?.documentTotal && !totals.total.eq(toDecimal(review.documentTotal));
   const update = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   return (
@@ -75,28 +89,29 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
         : null}>
       <input type="hidden" name="lines" value={JSON.stringify(lines.map(({ description, quantity, unitAmount }) => ({ description, quantity, unitAmount })))} />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Field label="Vendor" htmlFor="vendorId" className="lg:col-span-2">
-          <Select id="vendorId" name="vendorId" required value={vendorId} onChange={(e) => {
+      <div className={`grid gap-4 sm:grid-cols-2 ${review ? "" : "lg:grid-cols-3"}`}>
+        <Field label="Vendor" htmlFor="vendorId" className={review ? "sm:col-span-2" : "lg:col-span-2"} warning={w.vendorId}>
+          <Select className={warnClass("vendorId")} aria-describedby={describedBy("vendorId")} id="vendorId" name="vendorId" required value={vendorId} onChange={(e) => {
             const v = vendors.find((x) => x.id === e.target.value);
             setVendorId(e.target.value);
-            if (v) { setCurrency(v.defaultCurrency); if (!categoryId && v.defaultCategoryId) setCategoryId(v.defaultCategoryId); }
+            if (v) { if (!review?.currencyRead) setCurrency(v.defaultCurrency); if (!categoryId && v.defaultCategoryId) setCategoryId(v.defaultCategoryId); }
           }}>
             <option value="">Choose a vendor</option>
             {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </Select>
         </Field>
-        <Field label="Invoice number" htmlFor="invoiceNumber" hint="Exactly as printed on the invoice.">
-          <Input id="invoiceNumber" name="invoiceNumber" required maxLength={100} defaultValue={initial.invoiceNumber} className="font-mono" autoComplete="off" />
+        <Field label="Invoice number" htmlFor="invoiceNumber" hint="Exactly as printed on the invoice." warning={w.invoiceNumber}>
+          <Input id="invoiceNumber" name="invoiceNumber" required maxLength={100} defaultValue={initial.invoiceNumber} className={`font-mono ${warnClass("invoiceNumber") ?? ""}`} aria-describedby={describedBy("invoiceNumber")} autoComplete="off" />
         </Field>
-        <Field label="Invoice date" htmlFor="invoiceDate">
-          <Input id="invoiceDate" name="invoiceDate" type="date" required defaultValue={initial.invoiceDate ?? today} />
+        <Field label="Invoice date" htmlFor="invoiceDate" warning={w.invoiceDate}>
+          <Input id="invoiceDate" name="invoiceDate" type="date" required defaultValue={initial.invoiceDate ?? (review ? "" : today)} className={warnClass("invoiceDate")} aria-describedby={describedBy("invoiceDate")} />
         </Field>
-        <Field label="Due date" htmlFor="dueDate">
+        <Field label="Due date" htmlFor="dueDate" warning={w.dueDate}>
           <Input id="dueDate" name="dueDate" type="date" defaultValue={initial.dueDate ?? ""} />
         </Field>
-        <Field label="Currency" htmlFor="currency">
-          <Select id="currency" name="currency" value={currency} onChange={(e) => setCurrency(e.target.value)}>
+        <Field label="Currency" htmlFor="currency" warning={w.currency}>
+          <Select id="currency" name="currency" required className={warnClass("currency")} aria-describedby={describedBy("currency")} value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            {review && <option value="">Choose the currency</option>}
             {currencies.map((c) => <option key={c.code} value={c.code}>{c.code} ({c.name})</option>)}
           </Select>
         </Field>
@@ -112,7 +127,7 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
         </Field>
-        <div className="grid grid-cols-2 gap-2">
+        <div className={`grid grid-cols-2 gap-2 ${review ? "gap-x-4 sm:col-span-2" : ""}`}>
           <Field label="Service from" htmlFor="periodStart"><Input id="periodStart" name="periodStart" type="date" defaultValue={initial.periodStart ?? ""} /></Field>
           <Field label="to" htmlFor="periodEnd"><Input id="periodEnd" name="periodEnd" type="date" defaultValue={initial.periodEnd ?? ""} /></Field>
         </div>
@@ -123,9 +138,9 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
           <thead>
             <tr className="bg-canvas text-[12.5px] text-muted">
               <th scope="col" className="px-3 py-2 text-left font-medium">Description</th>
-              <th scope="col" className="w-24 px-3 py-2 text-right font-medium">Qty</th>
-              <th scope="col" className="w-36 px-3 py-2 text-right font-medium">Unit price</th>
-              <th scope="col" className="w-36 px-3 py-2 text-right font-medium">Amount</th>
+              <th scope="col" className={`${review ? "w-18" : "w-24"} px-3 py-2 text-right font-medium`}>Qty</th>
+              <th scope="col" className={`${review ? "w-28" : "w-36"} px-3 py-2 text-right font-medium`}>Unit price</th>
+              <th scope="col" className={`${review ? "w-28" : "w-36"} px-3 py-2 text-right font-medium`}>Amount</th>
               <th scope="col" className="w-10"><span className="sr-only">Remove</span></th>
             </tr>
           </thead>
@@ -156,10 +171,19 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
             <dd><Input id="taxAmount" name="taxAmount" value={tax} onChange={(e) => setTax(e.target.value)} inputMode="decimal" placeholder="0.00" className="num h-8 w-32 text-right" /></dd>
             <dt className="border-t border-line pt-2 font-semibold">Total</dt>
             <dd className={`num border-t border-line pt-2 text-right font-display text-[17px] font-extrabold ${totals.total.lt(0) ? "text-danger-ink" : ""}`}>{fmt(totals.total)}</dd>
+            {review?.documentTotal && (
+              <>
+                <dt className={totalDiffers ? "font-medium text-warning-ink" : "text-muted"}>Total on document</dt>
+                <dd className={`num text-right ${totalDiffers ? "font-medium text-warning-ink" : "text-muted"}`}>{fmt(toDecimal(review.documentTotal))}</dd>
+              </>
+            )}
           </dl>
         </div>
       </div>
-      {!totals.ok && <p className="-mt-3 text-[12.5px] text-warning-ink">Some amounts aren&apos;t valid for {currency} yet ({minorUnits(currency)} decimal places).</p>}
+      {totalDiffers && <p className="-mt-3 text-[12.5px] text-warning-ink">The form&apos;s total doesn&apos;t match the total read from the document. Check the lines, discount and tax.</p>}
+      {w.totalAmount && <p className="-mt-3 text-[12.5px] text-warning-ink">{w.totalAmount}</p>}
+      {w.taxAmount && <p className="-mt-3 text-[12.5px] text-warning-ink">{w.taxAmount}</p>}
+      {!totals.ok && currency && <p className="-mt-3 text-[12.5px] text-warning-ink">Some amounts aren&apos;t valid for {currency} yet ({minorUnits(currency)} decimal places).</p>}
 
       <Field label="Notes" htmlFor="notes"><Textarea id="notes" name="notes" maxLength={4000} defaultValue={initial.notes ?? ""} /></Field>
       <p className="-mt-2 text-[12.5px] text-muted">Saved as a draft. Drafts don&apos;t count as money owed until someone with approval rights approves them.</p>

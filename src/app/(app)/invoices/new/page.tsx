@@ -27,7 +27,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: P
 
   return (
     <>
-      <PageHeader title="Add invoice" description="Enter the invoice as printed. Uploading invoice files arrives with invoice intelligence (M3)." />
+      <PageHeader title="Add invoice" description="Enter the invoice as printed, or upload the file in Documents and have the details read for you." />
       <Panel className="max-w-5xl p-6">
         <InvoiceForm action={createInvoiceAction} submitLabel="Save draft" vendors={vendors} subscriptions={subscriptions}
           categories={refs.categories} currencies={currencies} today={todayInTz(s.timezone)} cancelHref="/invoices"

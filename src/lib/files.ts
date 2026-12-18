@@ -22,6 +22,37 @@ export function sniffType(bytes: Uint8Array): AcceptedType | null {
   return null;
 }
 
+/** Decoded images above this are refused: a tiny file can expand to gigabytes ("decompression bomb"). */
+export const MAX_IMAGE_PIXELS = 50_000_000;
+
+/** Pixel dimensions from the file header, without decoding. Null when the header is malformed. */
+export function imageDimensions(bytes: Uint8Array, type: AcceptedType): { width: number; height: number } | null {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const b = bytes;
+  try {
+    if (type === "image/png") return { width: v.getUint32(16), height: v.getUint32(20) };
+    if (type === "image/jpeg") {
+      let i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xff) return null;
+        const marker = b[i + 1]!;
+        if (marker === 0xff) { i++; continue; }
+        // Start-of-frame markers carry the size (C4, C8 and CC are other segments).
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { height: v.getUint16(i + 5), width: v.getUint16(i + 7) };
+        i += 2 + v.getUint16(i + 2);
+      }
+      return null;
+    }
+    if (type === "image/webp") {
+      const kind = String.fromCharCode(b[12]!, b[13]!, b[14]!, b[15]!);
+      if (kind === "VP8X") return { width: 1 + (b[24]! | (b[25]! << 8) | (b[26]! << 16)), height: 1 + (b[27]! | (b[28]! << 8) | (b[29]! << 16)) };
+      if (kind === "VP8L") { const n = v.getUint32(21, true); return { width: (n & 0x3fff) + 1, height: ((n >> 14) & 0x3fff) + 1 }; }
+      if (kind === "VP8 ") return { width: v.getUint16(26, true) & 0x3fff, height: v.getUint16(28, true) & 0x3fff };
+    }
+  } catch { /* truncated header */ }
+  return null;
+}
+
 export const sha256Hex = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 /** Display-only filename: strips paths and control characters. Never used to build storage paths. */

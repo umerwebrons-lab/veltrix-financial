@@ -87,7 +87,7 @@ export function getStore(): BlobStore {
   if (bucket && process.env["S3_ACCESS_KEY_ID"] && process.env["S3_SECRET_ACCESS_KEY"]) {
     g.__veltrixStore = new S3Store(bucket);
   } else {
-    g.__veltrixStore = new LocalDiskStore(path.resolve(process.env["STORAGE_DIR"] || ".data/uploads"));
+    g.__veltrixStore = new LocalDiskStore(path.resolve(/* turbopackIgnore: true */ process.env["STORAGE_DIR"] || ".data/uploads"));
   }
   return g.__veltrixStore;
 }

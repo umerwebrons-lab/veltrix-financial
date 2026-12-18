@@ -17,7 +17,7 @@ Source of truth: `src/db/schema/*.ts` → `npm run db:generate` → `src/db/migr
 | Payables | invoices, invoice_lines, credit_notes |
 | Cash | payments, payment_allocations, refunds |
 | Renewals | renewal_occurrences, renewal_decisions, renewal_reminders |
-| Documents/AI | documents, document_extractions, extraction_fields, ai_usage_events, ai_settings |
+| Documents/AI | documents, document_extractions, extraction_fields, ai_usage_events, ai_settings, vendor_templates |
 | Workflow | approval_requests, budgets, notifications, job_runs, audit_events |
 
 ## Integrity guarantees (enforced in DB)

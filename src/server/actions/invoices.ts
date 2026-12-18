@@ -3,30 +3,11 @@ import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { actor, fail, ok, str, opt, type ActionState } from "./runtime";
 import {
-  createInvoice, updateDraftInvoice, approveInvoice, voidInvoice, setInvoiceDisputed, type InvoiceInput, type InvoiceLineInput,
+  createInvoice, updateDraftInvoice, approveInvoice, voidInvoice, setInvoiceDisputed,
 } from "@/server/domain/invoices";
 import { createCreditNote, approveCreditNote, voidCreditNote } from "@/server/domain/payments";
 import { DomainError } from "@/server/domain/common";
-
-function invoiceInput(f: FormData): InvoiceInput {
-  let lines: InvoiceLineInput[];
-  try {
-    const raw = JSON.parse(str(f, "lines") || "[]") as unknown;
-    if (!Array.isArray(raw) || raw.length > 500) throw new Error();
-    lines = raw.map((l) => {
-      const o = l as Record<string, unknown>;
-      return { description: String(o.description ?? ""), quantity: String(o.quantity ?? ""), unitAmount: String(o.unitAmount ?? "") };
-    });
-  } catch {
-    throw new DomainError("invalid", "Invoice lines could not be read. Reload the page and try again.");
-  }
-  return {
-    vendorId: str(f, "vendorId"), subscriptionId: opt(f, "subscriptionId"), categoryId: opt(f, "categoryId"),
-    invoiceNumber: str(f, "invoiceNumber"), invoiceDate: str(f, "invoiceDate"), dueDate: opt(f, "dueDate"),
-    periodStart: opt(f, "periodStart"), periodEnd: opt(f, "periodEnd"), currency: str(f, "currency"), lines,
-    discountAmount: opt(f, "discountAmount"), taxAmount: opt(f, "taxAmount"), notes: opt(f, "notes"),
-  };
-}
+import { invoiceInput } from "./invoice-input";
 
 export async function createInvoiceAction(_: ActionState, f: FormData): Promise<ActionState> {
   let id: string;

@@ -47,6 +47,15 @@ export const FLAG_LABELS: Record<Flag, string> = {
   marked_paid: "The document says it's paid. A document isn't proof of payment: record and verify the payment separately.",
 };
 
+/** What the reviewer should check, most specific wording first: a general flag is dropped when a note already explains it. */
+export function reviewRemarks(ex: Pick<Extraction, "flags" | "notes">): string[] {
+  const explained: Partial<Record<Flag, RegExp>> = {
+    ambiguous_date: / could be \d/, totals_mismatch: /^Subtotal .*total is/, multiple_invoices: /^Found several invoice numbers/, multiple_currencies: /^Amounts appear in/,
+  };
+  const general = ex.flags.filter((f) => !ex.notes.some((n) => explained[f]?.test(n))).map((f) => FLAG_LABELS[f]);
+  return [...new Set([...general, ...ex.notes])];
+}
+
 export type Extraction = {
   fields: Record<FieldName, Field>;
   vendorId: string | null;
@@ -146,7 +155,7 @@ const DOLLAR_CURRENCIES = new Set(["USD", "CAD", "AUD", "NZD", "SGD", "HKD", "MX
 
 export type MoneyToken = { amount: string; currency: string | null; symbol: string | null; index: number; hasDecimals: boolean };
 
-const MONEY_RE = /(?:\b([A-Z]{3})\s?)?(US\$|AU?\$|CA?\$|NZ\$|S\$|HK\$|R\$|[$€£¥₹₩₺₪₦₱฿])?\s?(-|\()?(\d{1,3}(?:[,.'  ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?![\d%])(?!\s?%)\)?(?:\s?([A-Z]{3})\b)?/g;
+const MONEY_RE = /(?:\b([A-Z]{3})\s?)?((?<![A-Za-z0-9])[-(](?=[A-Z]{0,3}[$€£¥₹₩₺₪₦₱฿]))?(US\$|AU?\$|CA?\$|NZ\$|S\$|HK\$|R\$|[$€£¥₹₩₺₪₦₱฿])?\s?(-|\()?(\d{1,3}(?:[,.'  ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?![\d%])(?!\s?%)\)?(?:\s?([A-Z]{3})\b)?/g;
 
 /** "1,250.00" / "1.250,00" / "1'250.50" / "1250" → canonical decimal string. */
 export function parseNumber(raw: string): string | null {
@@ -168,16 +177,16 @@ export function findMoney(line: string): MoneyToken[] {
   for (const m of line.matchAll(MONEY_RE)) {
     const idx = m.index!;
     if (dateSpans.some((d) => idx < d.end && idx + m[0].length > d.index)) continue;
-    const amount = parseNumber(m[4]!);
+    const amount = parseNumber(m[5]!);
     if (!amount) continue;
     const pre = m[1] && isKnownCurrency(m[1]) ? m[1] : null;
-    const post = m[5] && isKnownCurrency(m[5]) ? m[5] : null;
-    const symbol = m[2] ?? null;
-    const negative = m[3] === "-" || m[3] === "(";
+    const post = m[6] && isKnownCurrency(m[6]) ? m[6] : null;
+    const symbol = m[3] ?? null;
+    const negative = !!m[2] || m[4] === "-" || m[4] === "(";
     out.push({
       amount: negative ? `-${amount}` : amount,
       currency: pre ?? post ?? (symbol ? SYMBOLS[symbol] ?? null : null),
-      symbol, index: idx, hasDecimals: /[.,]\d{1,2}$/.test(m[4]!),
+      symbol, index: idx, hasDecimals: /[.,]\d{1,2}$/.test(m[5]!),
     });
   }
   return out;
@@ -206,7 +215,7 @@ const DUE_RE = /\b(amount due|balance due|amount payable|please pay|balance owin
 const SUBTOTAL_RE = /\b(sub-?\s?total|net amount|net total|total\s*\(?\s*(?:excl(?:uding|\.)?|before|net of|ex\.?)\s*(?:tax|vat|gst)\)?|amount before tax)\b/i;
 const TAX_RE = /\b(total tax|total vat|vat|gst|hst|pst|sales tax|tax)\b(?!\s*(?:id|no\b|number|reg|registration|#|code|exempt|invoice))/i;
 const INVOICE_DATE_RE = /\b(invoice date|date of issue|issue date|issued on|date issued|billing date|invoice dated|tax point|date)\b/i;
-const DUE_DATE_RE = /\b(due date|payment due|due on|due by|pay by|date due)\b/i;
+const DUE_DATE_RE = /\b(due date|payment due|due on|due by|pay by|date due(?!\s+date))\b/i;
 const PERIOD_RE = /\b(service period|billing period|subscription period|for the period|period)\b/i;
 const NUMBER_LABEL_RE = /\b(?:(?:tax\s+)?invoice|inv|bill|receipt|document)\s*(?:no\b\.?|number|num\b\.?|#|id\b|ref(?:erence)?\b)\s*[:#.]?\s*|\binvoice\s*[:#]\s*/gi;
 
@@ -345,7 +354,9 @@ export function parseInvoiceText(text: string, opts: ParseOptions): Extraction {
   resolveDate("dueDate", labeledDate(DUE_DATE_RE));
   if (!ex.fields.dueDate.value && /\bdue (?:on|upon) receipt\b/i.test(text)) note("Due on receipt: no separate due date is printed.");
   if (!ex.fields.invoiceDate.value && !ex.flags.includes("ambiguous_date")) {
-    const all = ls.flatMap((l) => findDates(l)).filter((d) => d.iso);
+    // Dates printed for another purpose (due, paid, period…) are never offered as the invoice date.
+    const all = ls.filter((l) => !/\b(due|paid|pay by|period|expir\w*|renew\w*|deliver\w*|ship\w*)\b/i.test(l)).flatMap((l) => findDates(l))
+      .filter((d) => d.iso && d.iso !== ex.fields.dueDate.value);
     const distinct = [...new Set(all.map((d) => d.iso))];
     if (distinct.length === 1) {
       set("invoiceDate", distinct[0]!, 0.6);

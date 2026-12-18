@@ -7,6 +7,7 @@ export const NAV: NavGroup[] = [
   { label: "Overview", items: [{ href: "/", label: "Dashboard", icon: "LayoutDashboard", permission: "dashboard:read" }] },
   { label: "Spend", items: [
     { href: "/subscriptions", label: "Subscriptions", icon: "Repeat", permission: "subscription:read" },
+    { href: "/documents", label: "Documents", icon: "Inbox", permission: "invoice:read" },
     { href: "/invoices", label: "Invoices", icon: "FileText", permission: "invoice:read" },
     { href: "/payments", label: "Payments", icon: "Banknote", permission: "payment:read" },
     { href: "/vendors", label: "Vendors", icon: "Building2", permission: "vendor:read" },

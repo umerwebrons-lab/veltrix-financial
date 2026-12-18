@@ -20,7 +20,11 @@
 owner (everything) · finance_admin (all but org settings/AI budgets) · finance_operator (records; cannot verify or approve) · approver (approve/verify/decide) · department_manager (read + renewal decisions) · auditor (read + export + audit log) · viewer (dashboard, vendors, subscriptions, renewals).
 
 ## Planned
-- M3: upload validation (magic bytes, size, PDF/image only), ClamAV scan, private storage with short-lived signed URLs.
+- Uploads (M3): type decided from file bytes (PDF/PNG/JPEG/WebP only), 15 MB, 30 PDF pages, 50 MP images (checked from the header before decoding), 100 uploads/hour per user.
+- Optional ClamAV scan (`CLAMAV_HOST`). If it's configured but unreachable, uploads are refused. Without it, documents are marked `skipped`.
+- Files live in private storage under id-only keys (never the filename), outside the web root. They're served only through `/api/documents/[id]/file|preview`, which check session, permission and organization on every request. No signed or public URLs exist.
+- Originals are always sent as downloads with `nosniff`. Previews of PDFs are rendered to PNG on the server (max 2600 px a side), so uploaded PDFs never run in the browser.
+- Document text is untrusted: it's passed to AI as data, output must match a strict schema, and values are checked against the document.
 - M6: CSP nonces (drop `unsafe-inline`), dependency audit, authz test matrix for every action, backup/restore drill, VPS hardening runbook (SSH keys only, ufw, unattended-upgrades, fail2ban, Postgres on private network only).
 
 ## Rules

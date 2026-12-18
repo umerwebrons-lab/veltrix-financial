@@ -167,7 +167,8 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
               <dt className="text-muted">Due</dt><dd>{formatDate(i.dueDate)}</dd>
               <dt className="text-muted">Service period</dt><dd>{i.periodStart || i.periodEnd ? `${formatDate(i.periodStart)} – ${formatDate(i.periodEnd)}` : "—"}</dd>
               <dt className="text-muted">Category</dt><dd>{d.category ?? "—"}</dd>
-              <dt className="text-muted">Entered by</dt><dd>{d.createdByName ?? "—"}{i.source === "document" && " (from document)"}</dd>
+              <dt className="text-muted">Entered by</dt><dd>{d.createdByName ?? "—"}</dd>
+              {i.documentId && <><dt className="text-muted">Source file</dt><dd><Link href={`/documents/${i.documentId}`} className="text-primary hover:underline">View document</Link></dd></>}
               <dt className="text-muted">Approved</dt><dd>{i.approvedAt ? `${formatDate(i.approvedAt.toISOString())}${d.approvedByName ? `, ${d.approvedByName}` : ""}` : "—"}</dd>
             </dl>
             {i.notes && <p className="mt-3 whitespace-pre-line border-t border-line-soft pt-3 text-ink-2">{i.notes}</p>}

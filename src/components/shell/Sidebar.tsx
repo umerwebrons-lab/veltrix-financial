@@ -3,14 +3,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Repeat, FileText, Banknote, Building2, CalendarClock, CircleCheck, PiggyBank,
-  ChartColumn, Gauge, Users, Settings, type LucideIcon,
+  ChartColumn, Gauge, Users, Settings, Inbox, type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Wordmark } from "@/components/ui/primitives";
 import type { NavGroup } from "./nav";
 
 const ICONS: Record<string, LucideIcon> = {
-  LayoutDashboard, Repeat, FileText, Banknote, Building2, CalendarClock, CircleCheck, PiggyBank, ChartColumn, Gauge, Users, Settings,
+  LayoutDashboard, Repeat, FileText, Banknote, Building2, CalendarClock, CircleCheck, PiggyBank, ChartColumn, Gauge, Users, Settings, Inbox,
 };
 
 export function Sidebar({ groups, orgName, onNavigate }: { groups: NavGroup[]; orgName: string; onNavigate?: () => void }) {

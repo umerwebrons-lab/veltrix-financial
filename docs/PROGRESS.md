@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-18_
 
-## Current: M2 Financial database ✅ (pending push) → next: M3 Invoice intelligence
+## Current: M3 Invoice intelligence ✅ → next: M4 Renewal engine
 
 ### M1 Foundation ✅ (commit a0e62a6)
 Schema (37 tables), PGlite dev/test harness, auth (invitations, scrypt, lockout, rate limits, TOTP MFA, recovery codes, DB sessions), RBAC, audit, design system, app shell, dashboard.
@@ -28,33 +28,38 @@ Schema (37 tables), PGlite dev/test harness, auth (invitations, scrypt, lockout,
   balance SQL had an ambiguous column on single-table queries (found by E2E, now covered by `queries.test.ts`).
 
 ### Known limits (by design, later milestones)
-- Invitation emails: link is shown to copy (SMTP in M4). Renewal schedule/forecast: M4. Invoice upload/extraction: M3. Reports/exports/budgets: M5.
+- Invitation emails: link is shown to copy (SMTP in M4). Renewal schedule/forecast: M4. Reports/exports/budgets: M5.
 
 ### Blockers / owner input
-- SMTP (M4 email), VPS access (M6). AI: free stack (Cloudflare Workers AI free tier + vendor templates + local OCR). Owner to add CLOUDFLARE_ACCOUNT_ID/API_TOKEN before M3.
+- SMTP (M4 email), VPS access (M6). AI: free stack (Cloudflare Workers AI free tier + vendor templates + local OCR). Optional: owner adds CLOUDFLARE_ACCOUNT_ID/API_TOKEN to turn on the AI stages.
 
 ### Dev notes
 - pglite-server needs `DATABASE_PREPARE=false` + `DATABASE_POOL_MAX=1` (disables prepared statements and type fetching); otherwise it can hang inside transactions.
 - `next start` warns about `output: standalone`; production uses `node .next/standalone/server.js`.
 
-
-## M3 — Invoice intelligence (in progress, 2026-12-18)
+## M3 Invoice intelligence ✅ (2026-12-18)
 
 Owner rule: free models and free/open-source software only. No paid software or integrations.
 
-Done (typechecked, existing 105 tests pass; new M3 code has NO tests yet):
-- Migration 0002: vendor_templates, document processing columns, ai_usage_events.neurons, ai_settings.daily_neuron_limit.
-- `src/lib/storage.ts`: private local-disk store (default) or S3-compatible store; keys built from ids only.
-- `src/lib/files.ts`: type sniffed from bytes (PDF/PNG/JPEG/WebP), 15 MB / 30-page limits, SHA-256, ClamAV INSTREAM hook (fails closed).
-- `src/server/extraction/read.ts`: PDF text (unpdf), page render (@napi-rs/canvas), local OCR (tesseract.js + bundled eng data, no download).
-- `src/server/extraction/rules.ts`: stage-1/2 rule parser (vendor/alias/template matching, labeled invoice number, dates incl. ambiguous dd/mm, totals/subtotal/tax with consistency check, currency without guessing "$"/"¥", flags), stage merging, AI output grounding.
-- `src/server/extraction/ai.ts`: Cloudflare Workers AI (free allocation) + self-hosted Ollama providers, neuron accounting, budget guard with advisory lock, retries, schema validation.
-- `src/server/extraction/pipeline.ts`: claim → cache (org, sha256, pipeline version) → text → OCR → AI light → AI advanced → persist; template anchors learning.
-- `src/server/domain/documents.ts`: upload (dedupe per org), reject/reopen, create draft invoice from document (corrections + template learning), attach to existing invoice.
-- `insertInvoiceTx` extracted from createInvoice (manual createInvoice now refuses documentId).
+### Done
+- Documents inbox (`/documents`): multi-file upload, filters, search; review page with page preview beside a pre-filled form, reasons for anything uncertain,
+  duplicate warning (attach to the existing invoice), reject/reopen, read again. Confirming creates a **draft** invoice linked to the file.
+- Pipeline (`src/server/extraction/`): PDF text → local OCR → optional free AI (Cloudflare free allocation or self-hosted Ollama) → human review. See AI_STRATEGY.md.
+- Private storage, content-based file checks, per-org dedupe, optional ClamAV; files served only through authorized routes. See SECURITY.md.
+- AI usage page (`/ai-usage`): how documents were read, correction rate, call log, owner settings.
+- Migration 0002.
 
-Next:
-1. Unit tests for rules.ts (synthetic invoice texts) and files.ts; integration tests for upload/dedupe/cross-org isolation, pipeline with fake AI provider (escalation, invalid output, budget block), create-from-document.
-2. Actions + pages: /documents inbox + upload, /documents/[id] review (PNG preview route, original download route), /ai-usage dashboard + settings; nav item; remove ai-usage from PENDING.
-3. next.config: serverExternalPackages for unpdf, tesseract.js, @napi-rs/canvas; server action body limit for uploads.
-4. Update docs (AI_STRATEGY: remove paid provider mention), E2E upload flow, apply migration to dev DB.
+### Verified
+- `npm test`: 160 tests (new: `extraction-rules.test.ts` 30, `documents.test.ts` 25, with real generated PDFs, including a scan read by OCR, and a fake AI provider).
+- `npm run test:e2e`: `documents-flow.spec.ts` (8, needs `E2E_DOCS_INVITE_TOKEN`) and `finance-flow.spec.ts` (4) pass against the production build.
+- `typecheck`, `lint`, `build` clean.
+- Bugs found and fixed: "Invoice date / Due date" headers misread; a lone due date used as the invoice date; minus sign lost in "-$10.00";
+  uploads over 10 MB would have been truncated by the proxy default; the build traced the whole project into the standalone output.
+
+### Known limits
+- Invoices are read at header level (number, dates, currency, subtotal, tax, total). Line items aren't extracted: the form starts with one line the reviewer can split.
+- OCR is English only and reads the first 3 pages. Tested on clean synthetic documents, not yet on real supplier invoices.
+- Cloudflare/Ollama calls haven't been run live (no credentials here); ClamAV was only tested for the "unreachable" case.
+- Documents waiting for the next day's AI allowance are retried by hand ("Read again") until the M4 worker calls `retryAwaitingBudget()`.
+
+## Next: M4 Renewal engine

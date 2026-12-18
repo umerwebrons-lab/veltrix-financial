@@ -30,7 +30,7 @@ Rules:
   Do not enable AI Gateway logging or caching (that would store content).
 - Budget guard tracks neurons per day per org; at the free cap, documents go to `awaiting_budget` or human review.
 - Free hosted AI tiers that may retain or train on data (e.g. free Gemini, OpenRouter free models) are **not allowed**.
-- Alternatives behind the same provider interface: `ollama` (self-hosted) or `anthropic` (paid).
+- The only alternative provider is `ollama` (self-hosted, free). Paid providers are intentionally not integrated (owner rule, 2026-12-18).
 
 
 ```
@@ -46,6 +46,16 @@ Stage 4 stronger LLM — only if AI_PROVIDER set (Cloudflare llama-3.3-70b) ─�
    │ anything still uncertain
 Stage 5 human review: original doc + fields + uncertainty highlights
 ```
+
+How it's implemented (`src/server/extraction/`):
+- `rules.ts` is pure. It returns a value only if it's printed; ambiguous day/month order, a bare `$`/`¥`, or totals that don't add up are flagged, never resolved silently.
+- OCR runs only when a PDF has no text layer, or for images; first 3 pages; bundled English model, no download.
+- AI runs only if a required field is weak or a blocking flag is set. The stronger model runs only if something is still missing or flagged.
+- AI values are checked against the document text. A value that isn't printed there stays at low confidence and is pointed out to the reviewer.
+- Confident disagreement between stages lowers confidence and shows both readings.
+- Budget: the worst-case neurons are reserved under an advisory lock **before** the call, then replaced with actual usage. Two caps: the account (`AI_DAILY_NEURON_LIMIT`, default 9,500 of the free 10,000) and the organization (default 5,000, owner-editable).
+- Template learning uses human-confirmed invoices only. Our own members' email domains, webmail domains, and strings shared by two vendors are never used to identify a vendor.
+- Not yet exercised against live Cloudflare or Ollama (no credentials in development). Tests use a fake provider.
 
 - Required fields: vendor, invoice number, invoice date, total, currency.
 - Every stage records an `ai_usage_events` row (provider, model, task, document, duration, tokens, cost, status, retries, error).

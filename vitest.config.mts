@@ -5,7 +5,7 @@ export default defineConfig({
   test: {
     environment: "node",
     globals: true,
-    exclude: ["**/node_modules/**", "**/e2e/**", "**/*.spec.ts"],
+    exclude: ["**/node_modules/**", "**/.next/**", "**/e2e/**", "**/*.spec.ts"],
     env: {
       // Synthetic test-only key (32 zero bytes). Never used outside tests.
       APP_ENCRYPTION_KEY: Buffer.alloc(32).toString("base64"),

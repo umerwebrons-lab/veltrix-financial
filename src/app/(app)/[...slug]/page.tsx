@@ -9,7 +9,6 @@ const PENDING: Record<string, { title: string; milestone: string }> = {
   approvals: { title: "Approvals", milestone: "M4 — Renewal engine and approvals" },
   budgets: { title: "Budgets", milestone: "M5 — Analytics" },
   reports: { title: "Reports", milestone: "M5 — Analytics" },
-  "ai-usage": { title: "AI usage", milestone: "M3 — Invoice intelligence" },
   notifications: { title: "Notifications", milestone: "M4 — Renewal engine" },
 };
 
