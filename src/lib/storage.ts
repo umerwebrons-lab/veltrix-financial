@@ -1,74 +1,102 @@
+import "server-only";
+import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import path from "node:path";
 import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-function getS3Client(): S3Client {
-  const endpoint = process.env["S3_ENDPOINT"];
-  const region = process.env["S3_REGION"] ?? "auto";
-  const accessKeyId = process.env["S3_ACCESS_KEY_ID"];
-  const secretAccessKey = process.env["S3_SECRET_ACCESS_KEY"];
+/**
+ * Private blob storage for uploaded documents. Files are never served directly:
+ * every read goes through an authorized route that checks the organization.
+ *
+ * - Default: local disk under STORAGE_DIR (./.data/uploads), outside the web root.
+ * - S3-compatible: set S3_BUCKET + S3_ACCESS_KEY_ID + S3_SECRET_ACCESS_KEY (+ S3_ENDPOINT/S3_REGION).
+ */
+export interface BlobStore {
+  readonly kind: "local" | "s3";
+  put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  get(key: string): Promise<Buffer>;
+  delete(key: string): Promise<void>;
+}
 
-  if (!accessKeyId || !secretAccessKey) {
-    throw new Error("S3 credentials not configured");
+const KEY_RE = /^orgs\/[0-9a-f-]{36}\/documents\/[0-9a-f-]{36}$/;
+
+/** Keys are generated server-side from ids only — never from the uploaded filename. */
+export function buildStorageKey(organizationId: string, documentId: string): string {
+  const key = `orgs/${organizationId}/documents/${documentId}`;
+  assertKey(key);
+  return key;
+}
+
+function assertKey(key: string): void {
+  if (!KEY_RE.test(key)) throw new Error("Invalid storage key");
+}
+
+class LocalDiskStore implements BlobStore {
+  readonly kind = "local" as const;
+  constructor(private readonly root: string) {}
+  private resolve(key: string): string {
+    assertKey(key);
+    const full = path.resolve(this.root, key);
+    if (!full.startsWith(path.resolve(this.root) + path.sep)) throw new Error("Invalid storage key");
+    return full;
   }
-
-  return new S3Client({
-    endpoint,
-    region,
-    credentials: { accessKeyId, secretAccessKey },
-    forcePathStyle: !!endpoint,
-  });
+  async put(key: string, bytes: Uint8Array): Promise<void> {
+    const full = this.resolve(key);
+    await mkdir(path.dirname(full), { recursive: true, mode: 0o700 });
+    await writeFile(full, bytes, { mode: 0o600 });
+  }
+  async get(key: string): Promise<Buffer> {
+    return readFile(this.resolve(key));
+  }
+  async delete(key: string): Promise<void> {
+    await rm(this.resolve(key), { force: true });
+  }
 }
 
-function getBucket(): string {
-  const bucket = process.env["S3_BUCKET_NAME"];
-  if (!bucket) throw new Error("S3_BUCKET_NAME not configured");
-  return bucket;
+class S3Store implements BlobStore {
+  readonly kind = "s3" as const;
+  private readonly client: S3Client;
+  constructor(private readonly bucket: string) {
+    const endpoint = process.env["S3_ENDPOINT"] || undefined;
+    this.client = new S3Client({
+      endpoint,
+      region: process.env["S3_REGION"] || "auto",
+      credentials: { accessKeyId: process.env["S3_ACCESS_KEY_ID"]!, secretAccessKey: process.env["S3_SECRET_ACCESS_KEY"]! },
+      forcePathStyle: !!endpoint,
+    });
+  }
+  async put(key: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    assertKey(key);
+    await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: bytes, ContentType: contentType, ServerSideEncryption: "AES256" }));
+  }
+  async get(key: string): Promise<Buffer> {
+    assertKey(key);
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    return Buffer.from(await res.Body!.transformToByteArray());
+  }
+  async delete(key: string): Promise<void> {
+    assertKey(key);
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
 }
 
-function sanitizeFilename(filename: string): string {
-  return filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 200);
+const g = globalThis as unknown as { __veltrixStore?: BlobStore };
+
+export function getStore(): BlobStore {
+  if (g.__veltrixStore) return g.__veltrixStore;
+  const bucket = process.env["S3_BUCKET"];
+  if (bucket && process.env["S3_ACCESS_KEY_ID"] && process.env["S3_SECRET_ACCESS_KEY"]) {
+    g.__veltrixStore = new S3Store(bucket);
+  } else {
+    g.__veltrixStore = new LocalDiskStore(path.resolve(process.env["STORAGE_DIR"] || ".data/uploads"));
+  }
+  return g.__veltrixStore;
 }
 
-export function buildStorageKey(organizationId: string, documentId: string, filename: string): string {
-  return `orgs/${organizationId}/documents/${documentId}/${sanitizeFilename(filename)}`;
+/** Tests install a temp-dir store. */
+export function setStore(store: BlobStore): void {
+  g.__veltrixStore = store;
 }
 
-export async function generatePresignedUpload(params: {
-  organizationId: string;
-  documentId: string;
-  filename: string;
-  contentType: string;
-  fileSizeBytes: number;
-}): Promise<{ uploadUrl: string; storageKey: string; expiresAt: Date }> {
-  const client = getS3Client();
-  const bucket = getBucket();
-  const storageKey = buildStorageKey(params.organizationId, params.documentId, params.filename);
-
-  const command = new PutObjectCommand({
-    Bucket: bucket,
-    Key: storageKey,
-    ContentType: params.contentType,
-    ContentLength: params.fileSizeBytes,
-  });
-
-  const expiresIn = 900;
-  const uploadUrl = await getSignedUrl(client, command, { expiresIn });
-  const expiresAt = new Date(Date.now() + expiresIn * 1000);
-
-  return { uploadUrl, storageKey, expiresAt };
-}
-
-export async function getPresignedDownload(storageKey: string, expiresInSeconds = 600): Promise<string> {
-  const client = getS3Client();
-  const bucket = getBucket();
-
-  const command = new GetObjectCommand({ Bucket: bucket, Key: storageKey });
-  return getSignedUrl(client, command, { expiresIn: expiresInSeconds });
-}
-
-export async function deleteStorageObject(storageKey: string): Promise<void> {
-  const client = getS3Client();
-  const bucket = getBucket();
-
-  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: storageKey }));
+export function localStore(root: string): BlobStore {
+  return new LocalDiskStore(root);
 }

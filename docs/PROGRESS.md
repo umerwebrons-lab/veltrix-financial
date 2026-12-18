@@ -36,3 +36,25 @@ Schema (37 tables), PGlite dev/test harness, auth (invitations, scrypt, lockout,
 ### Dev notes
 - pglite-server needs `DATABASE_PREPARE=false` + `DATABASE_POOL_MAX=1` (disables prepared statements and type fetching); otherwise it can hang inside transactions.
 - `next start` warns about `output: standalone`; production uses `node .next/standalone/server.js`.
+
+
+## M3 — Invoice intelligence (in progress, 2026-12-18)
+
+Owner rule: free models and free/open-source software only. No paid software or integrations.
+
+Done (typechecked, existing 105 tests pass; new M3 code has NO tests yet):
+- Migration 0002: vendor_templates, document processing columns, ai_usage_events.neurons, ai_settings.daily_neuron_limit.
+- `src/lib/storage.ts`: private local-disk store (default) or S3-compatible store; keys built from ids only.
+- `src/lib/files.ts`: type sniffed from bytes (PDF/PNG/JPEG/WebP), 15 MB / 30-page limits, SHA-256, ClamAV INSTREAM hook (fails closed).
+- `src/server/extraction/read.ts`: PDF text (unpdf), page render (@napi-rs/canvas), local OCR (tesseract.js + bundled eng data, no download).
+- `src/server/extraction/rules.ts`: stage-1/2 rule parser (vendor/alias/template matching, labeled invoice number, dates incl. ambiguous dd/mm, totals/subtotal/tax with consistency check, currency without guessing "$"/"¥", flags), stage merging, AI output grounding.
+- `src/server/extraction/ai.ts`: Cloudflare Workers AI (free allocation) + self-hosted Ollama providers, neuron accounting, budget guard with advisory lock, retries, schema validation.
+- `src/server/extraction/pipeline.ts`: claim → cache (org, sha256, pipeline version) → text → OCR → AI light → AI advanced → persist; template anchors learning.
+- `src/server/domain/documents.ts`: upload (dedupe per org), reject/reopen, create draft invoice from document (corrections + template learning), attach to existing invoice.
+- `insertInvoiceTx` extracted from createInvoice (manual createInvoice now refuses documentId).
+
+Next:
+1. Unit tests for rules.ts (synthetic invoice texts) and files.ts; integration tests for upload/dedupe/cross-org isolation, pipeline with fake AI provider (escalation, invalid output, budget block), create-from-document.
+2. Actions + pages: /documents inbox + upload, /documents/[id] review (PNG preview route, original download route), /ai-usage dashboard + settings; nav item; remove ai-usage from PENDING.
+3. next.config: serverExternalPackages for unpdf, tesseract.js, @napi-rs/canvas; server action body limit for uploads.
+4. Update docs (AI_STRATEGY: remove paid provider mention), E2E upload flow, apply migration to dev DB.

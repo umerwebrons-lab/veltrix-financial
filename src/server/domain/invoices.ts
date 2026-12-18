@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import { db, type DbOrTx } from "@/db";
+import { db, type DbOrTx, type Tx } from "@/db";
 import { invoices, invoiceLines, vendors, subscriptions, paymentAllocations, payments, creditNotes } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { moneyString, parseAmount, toDecimal, Decimal, roundMoney, minorUnits } from "@/lib/money";
@@ -97,25 +97,29 @@ export async function findDuplicateInvoice(tx: DbOrTx, org: string, vendorId: st
   return dup ?? null;
 }
 
-export async function createInvoice(actor: Actor, input: InvoiceInput, opts: { source?: "manual" | "document" } = {}): Promise<{ id: string }> {
+/** Inserts a draft invoice inside an existing transaction (shared by manual entry and document review). */
+export async function insertInvoiceTx(tx: Tx, actor: Actor, input: InvoiceInput, source: "manual" | "document"): Promise<{ id: string }> {
+  const v = await validateInvoice(tx, actor, input);
+  const dup = await findDuplicateInvoice(tx, actor.organizationId, input.vendorId, v.number);
+  if (dup) throw new DomainError("duplicate", `Invoice ${dup.invoiceNumber} from this vendor is already recorded.`, { invoiceId: dup.id });
+  const [inv] = await tx.insert(invoices).values({
+    organizationId: actor.organizationId, vendorId: input.vendorId, subscriptionId: input.subscriptionId ?? null,
+    categoryId: input.categoryId ?? null, invoiceNumber: v.number, normalizedNumber: v.normalized,
+    invoiceDate: input.invoiceDate, dueDate: input.dueDate ?? null, periodStart: input.periodStart ?? null, periodEnd: input.periodEnd ?? null,
+    currencyCode: v.currency, subtotal: v.totals.subtotal, discountAmount: v.totals.discountAmount, taxAmount: v.totals.taxAmount,
+    totalAmount: v.totals.totalAmount, status: "draft", source, documentId: input.documentId ?? null,
+    notes: clean(input.notes, 4000), createdBy: actor.userId,
+  }).returning();
+  await tx.insert(invoiceLines).values(v.totals.lines.map((l, i) => ({ organizationId: actor.organizationId, invoiceId: inv!.id, sortOrder: i, ...l })));
+  await writeAudit(tx, auditActor(actor), { action: "invoice.create", resourceType: "invoice", resourceId: inv!.id, after: { ...inv, lines: v.totals.lines } });
+  return { id: inv!.id };
+}
+
+export async function createInvoice(actor: Actor, input: InvoiceInput): Promise<{ id: string }> {
   assertCan(actor, "invoice:write");
+  if (input.documentId) throw new DomainError("invalid", "Create invoices from documents on the document's review page.");
   try {
-    return await db.transaction(async (tx) => {
-      const v = await validateInvoice(tx, actor, input);
-      const dup = await findDuplicateInvoice(tx, actor.organizationId, input.vendorId, v.number);
-      if (dup) throw new DomainError("duplicate", `Invoice ${dup.invoiceNumber} from this vendor is already recorded.`, { invoiceId: dup.id });
-      const [inv] = await tx.insert(invoices).values({
-        organizationId: actor.organizationId, vendorId: input.vendorId, subscriptionId: input.subscriptionId ?? null,
-        categoryId: input.categoryId ?? null, invoiceNumber: v.number, normalizedNumber: v.normalized,
-        invoiceDate: input.invoiceDate, dueDate: input.dueDate ?? null, periodStart: input.periodStart ?? null, periodEnd: input.periodEnd ?? null,
-        currencyCode: v.currency, subtotal: v.totals.subtotal, discountAmount: v.totals.discountAmount, taxAmount: v.totals.taxAmount,
-        totalAmount: v.totals.totalAmount, status: "draft", source: opts.source ?? "manual", documentId: input.documentId ?? null,
-        notes: clean(input.notes, 4000), createdBy: actor.userId,
-      }).returning();
-      await tx.insert(invoiceLines).values(v.totals.lines.map((l, i) => ({ organizationId: actor.organizationId, invoiceId: inv!.id, sortOrder: i, ...l })));
-      await writeAudit(tx, auditActor(actor), { action: "invoice.create", resourceType: "invoice", resourceId: inv!.id, after: { ...inv, lines: v.totals.lines } });
-      return { id: inv!.id };
-    });
+    return await db.transaction((tx) => insertInvoiceTx(tx, actor, input, "manual"));
   } catch (e) {
     if (isUniqueViolation(e, "invoices_dup_uq")) throw new DomainError("duplicate", "This invoice number is already recorded for this vendor.");
     throw e;

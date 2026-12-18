@@ -1,6 +1,7 @@
 import { pgTable, uuid, text, integer, pgEnum, jsonb, boolean, index, uniqueIndex, numeric } from "drizzle-orm/pg-core";
 import { organizations, users } from "./auth";
 import { invoices } from "./invoices";
+import { vendors } from "./vendors";
 import { id, ts, createdAt, updatedAt } from "./_columns";
 
 export const documentStatusEnum = pgEnum("document_status", [
@@ -30,6 +31,11 @@ export const documents = pgTable("documents", {
   linkedInvoiceId: uuid("linked_invoice_id").references(() => invoices.id),
   linkedAt: ts("linked_at"),
   linkedBy: uuid("linked_by").references(() => users.id),
+  pageCount: integer("page_count"),
+  /** Set when a pipeline run claims the document; lets a stuck run be retried. */
+  processingStartedAt: ts("processing_started_at"),
+  failureReason: text("failure_reason"),
+  rejectedReason: text("rejected_reason"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (t) => [
@@ -66,3 +72,21 @@ export const extractionFields = pgTable("extraction_fields", {
   correctedBy: uuid("corrected_by").references(() => users.id),
   correctedAt: ts("corrected_at"),
 }, (t) => [uniqueIndex("extraction_fields_uq").on(t.extractionId, t.fieldName)]);
+
+/**
+ * What Veltrix has learned about a vendor's invoices from human-confirmed documents.
+ * Used by the stage-1 rule parser: no AI, no cost.
+ */
+export const vendorTemplates = pgTable("vendor_templates", {
+  id: id(),
+  organizationId: uuid("organization_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+  vendorId: uuid("vendor_id").notNull().references(() => vendors.id, { onDelete: "cascade" }),
+  /** Normalized strings that identify this vendor on its invoices (name as printed, tax id, email domain). */
+  anchors: jsonb("anchors").$type<string[]>().notNull().default([]),
+  /** Shape of the vendor's invoice numbers: letters -> A, digits -> 9, separators kept (e.g. "AA-9999-9999"). */
+  numberShapes: jsonb("number_shapes").$type<string[]>().notNull().default([]),
+  currencyCode: text("currency_code"),
+  confirmedCount: integer("confirmed_count").notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("vendor_templates_org_vendor_uq").on(t.organizationId, t.vendorId)]);

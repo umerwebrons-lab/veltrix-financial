@@ -44,6 +44,8 @@ const KNOWN_CURRENCIES = new Set<string>(
   (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("currency") ?? [],
 );
 
+export const isKnownCurrency = (c: string) => /^[A-Z]{3}$/.test(c) && (!KNOWN_CURRENCIES.size || KNOWN_CURRENCIES.has(c));
+
 export function assertCurrency(code: string): string {
   const c = (code ?? "").trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(c)) throw new DomainError("invalid", "Currency must be a 3-letter ISO code.");
