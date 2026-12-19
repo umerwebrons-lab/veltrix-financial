@@ -1,5 +1,7 @@
 # Deployment
 
+This is the Docker setup for a server of your own. For cPanel shared hosting see `CPANEL.md`.
+
 **Nothing has been deployed. Deploying needs the owner's explicit approval.** These steps haven't been run on a server yet: do them on a test server first.
 
 ## What you need

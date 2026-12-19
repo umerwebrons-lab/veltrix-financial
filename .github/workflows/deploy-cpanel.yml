@@ -1,0 +1,82 @@
+name: Check and deploy
+
+# Every push is checked. It only goes live when the repository variable CPANEL_DEPLOY is "on" (docs/CPANEL.md).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --legacy-peer-deps
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: rehearsal }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --legacy-peer-deps
+      - run: npm run build
+        env: { NEXT_TELEMETRY_DISABLED: 1 }
+      - run: node infra/cpanel/bundle.mjs && tar -czf release.tgz -C release .
+      - name: Rehearse the installation, an update and a rollback
+        run: bash infra/cpanel/rehearse.sh
+        env: { DATABASE_URL: "postgresql://postgres:rehearsal@127.0.0.1:5432/postgres" }
+      - uses: actions/upload-artifact@v4
+        with: { name: release, path: release.tgz, retention-days: 3, compression-level: 0 }
+
+  deploy:
+    needs: [test, build]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CPANEL_DEPLOY == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    concurrency: { group: production, cancel-in-progress: false }
+    env:
+      HOST: ${{ vars.CPANEL_SSH_HOST }}
+      PORT: ${{ vars.CPANEL_SSH_PORT }}
+      REMOTE_USER: ${{ secrets.CPANEL_SSH_USER }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: release }
+      - name: Prepare the connection
+        env:
+          KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.CPANEL_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$KEY" > ~/.ssh/deploy)
+          # Only this exact server is accepted; an impostor with another key is refused.
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host cpanel\n  HostName %s\n  Port %s\n  User %s\n  IdentityFile ~/.ssh/deploy\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 15\n' "$HOST" "${PORT:-21098}" "$REMOTE_USER" > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+      - name: Upload and switch over
+        run: |
+          ssh cpanel 'umask 077; mkdir -p veltrix/incoming'
+          scp -q release.tgz "cpanel:veltrix/incoming/$GITHUB_SHA.tgz"
+          ssh cpanel "bash -s -- $GITHUB_SHA" < infra/cpanel/activate.sh
+      - name: Remove the key
+        if: always()
+        run: rm -rf ~/.ssh

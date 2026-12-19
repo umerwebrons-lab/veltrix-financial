@@ -12,7 +12,8 @@ export async function GET(): Promise<NextResponse> {
     checks.db = false;
   }
 
-  try {
+  // With JOBS_MODE=cron (docs/CPANEL.md) the jobs run from cron, so there's no queue to look for.
+  if (process.env.JOBS_MODE !== "cron") try {
     // pg-boss stores its jobs in the pgboss schema
     const result = await db.execute(
       sql`SELECT 1 FROM information_schema.schemata WHERE schema_name = 'pgboss'`

@@ -18,6 +18,7 @@ export async function GET(): Promise<NextResponse> {
     db: dbStatus,
     timestamp: new Date().toISOString(),
     version: VERSION,
+    release: process.env.VELTRIX_RELEASE ?? null,
   };
 
   return NextResponse.json(body, {
