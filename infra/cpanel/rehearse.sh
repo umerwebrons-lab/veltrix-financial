@@ -28,6 +28,7 @@ curl -fsS "$url/login" | grep -q "Sign in to Veltrix" || fail "sign-in page"
 curl -fsS "$url/brand/icon-192.png" -o /dev/null; curl -fsS "$url/api/health/ready" | grep -q '"ready":true' || fail "not ready"
 "$VELTRIX_HOME/run.sh" bootstrap --org "Rehearsal" --slug rehearsal --email owner@example.test | grep -q "$url/invite/" || fail "bootstrap"
 "$VELTRIX_HOME/run.sh" jobs --any-hour | grep -q '"failed":0' || fail "jobs"
+(cd "$VELTRIX_HOME/current/bin" && node -e 'Promise.all(["@napi-rs/canvas","tesseract.js","unpdf"].map(async (p) => { require(p); await import(p); })).then(() => console.log("libraries load"))') || fail "a library is missing"
 echo keep > "$VELTRIX_HOME/shared/uploads/keep.txt"
 
 echo "== update"; ship bbbbbbb; live bbbbbbb
