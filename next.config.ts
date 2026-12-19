@@ -9,6 +9,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/**": [
       "./node_modules/tesseract.js/**/*", "./node_modules/tesseract.js-core/**/*", "./node_modules/@napi-rs/**/*",
+      "./node_modules/{bmp-js,is-url,node-fetch,whatwg-url,tr46,webidl-conversions,regenerator-runtime,wasm-feature-detect,zlibjs}/**/*", // what tesseract.js needs
       "./node_modules/@tesseract.js-data/eng/{index.js,package.json}", "./node_modules/@tesseract.js-data/eng/4.0.0/**/*",
     ],
   },
