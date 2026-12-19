@@ -18,6 +18,7 @@ chmod 700 "$home/run.sh"
 
 previous="$(readlink "$home/current" 2>/dev/null || true)"
 if [ "$previous" != "$new" ]; then rm -rf "$new"; mkdir "$new"; tar -xzf "$pack" -C "$new"; fi
+touch "$new" # unpacking sets an old date, and the cleanup below goes by date
 rm -f "$pack"
 
 # Before switching: migrations only ever add, so the release that's still live keeps working.
