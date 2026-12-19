@@ -11,7 +11,7 @@ import { pdfInfo } from "@/server/extraction/read";
 import { learnAnchors, type StoredExtraction } from "@/server/extraction/pipeline";
 import { numberShape, type FieldName } from "@/server/extraction/rules";
 import { type Actor, DomainError, assertCan, auditActor, clean, isUniqueViolation } from "./common";
-import { insertInvoiceTx, normalizeInvoiceNumber, type InvoiceInput } from "./invoices";
+import { finishPaidInvoiceTx, insertInvoiceTx, normalizeInvoiceNumber, type InvoiceInput } from "./invoices";
 
 export type UploadResult = { id: string; existing: boolean; status: string };
 
@@ -149,8 +149,9 @@ async function latestExtraction(tx: Parameters<Parameters<typeof db.transaction>
 }
 
 /**
- * Human confirmation (stage 5): creates a DRAFT invoice from reviewed values and links the document.
- * The invoice still needs approval before it is payable, and nothing here records a payment.
+ * Human confirmation (stage 5): creates an invoice from reviewed values and links the document.
+ * It's a draft until approved. If the reviewer confirmed it was already paid (the organization's rule),
+ * approval and payment follow in the same step, or it goes to an approver.
  */
 export async function createInvoiceFromDocument(actor: Actor, documentId: string, input: InvoiceInput): Promise<{ invoiceId: string }> {
   assertCan(actor, "invoice:write");
@@ -168,6 +169,7 @@ export async function createInvoiceFromDocument(actor: Actor, documentId: string
       const [inv] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId));
       await learnTemplate(tx, actor, input.vendorId, inv!.invoiceNumber, inv!.currencyCode, (extraction?.result as StoredExtraction | null)?.text ?? "");
       await writeAudit(tx, auditActor(actor), { action: "document.link", resourceType: "document", resourceId: documentId, after: { invoiceId, corrections } });
+      if (input.paid) await finishPaidInvoiceTx(tx, actor, invoiceId);
       return { invoiceId };
     });
   } catch (e) {

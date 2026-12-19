@@ -74,7 +74,9 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
   const value = (f: FieldName) => ex?.fields[f].value ?? undefined;
   const vendor = vendors.find((v) => v.id === ex?.vendorId);
   const currency = currencies.find((c) => c.code === value("currency"))?.code;
-  const remarks = ex ? [...reviewRemarks(ex), ...(ex.aiNote ? [ex.aiNote] : [])] : [];
+  const paidRule = s.invoicesArrivePaid;
+  // Being marked as paid is only worth checking when payments are recorded separately.
+  const remarks = ex ? [...reviewRemarks(paidRule ? { ...ex, flags: ex.flags.filter((f) => f !== "marked_paid") } : ex), ...(ex.aiNote ? [ex.aiNote] : [])] : [];
   const readAgain = reprocessDocumentAction.bind(null, doc.id);
 
   return (
@@ -158,6 +160,7 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
                   invoiceNumber: value("invoiceNumber"), invoiceDate: value("invoiceDate"), dueDate: value("dueDate"),
                   periodStart: value("periodStart"), periodEnd: value("periodEnd"), currency, taxAmount: value("taxAmount"), lines: [firstLine(ex)],
                 }}
+                paidRule={paidRule ? { canConfirm: can(s, "invoice:approve"), initial: d.payment } : undefined}
                 review={{ warnings: reviewWarnings(ex), documentTotal: value("totalAmount") ?? null, currencyRead: !!currency }} />
             </Panel>
           )}

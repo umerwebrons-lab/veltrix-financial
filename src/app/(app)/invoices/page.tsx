@@ -17,7 +17,7 @@ const LABELS: Record<InvoiceFilter, string> = { unpaid: "Unpaid", overdue: "Over
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<{ q?: string; filter?: string; vendor?: string }> }) {
   const s = await requirePageSession("invoice:read");
   const sp = await searchParams;
-  const filter = (INVOICE_FILTERS as readonly string[]).includes(sp.filter ?? "") ? (sp.filter as InvoiceFilter) : "unpaid";
+  const filter = (INVOICE_FILTERS as readonly string[]).includes(sp.filter ?? "") ? (sp.filter as InvoiceFilter) : s.invoicesArrivePaid ? "all" : "unpaid";
   const vendorId = isUuid(sp.vendor) ? sp.vendor : undefined;
   const today = todayInTz(s.timezone);
   const rows = await listInvoices(s.organizationId, today, { filter, q: sp.q, vendorId });
@@ -26,7 +26,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
 
   return (
     <>
-      <PageHeader title="Invoices" description="Bills received from vendors. An invoice is what you owe, not proof that it was paid."
+      <PageHeader title="Invoices" description={s.invoicesArrivePaid ? "Bills from vendors, recorded as paid when you confirm them." : "Bills received from vendors. An invoice is what you owe, not proof that it was paid."}
         actions={<>
           {can(s, "document:upload") && <ButtonLink href="/documents" variant="secondary">Upload files</ButtonLink>}
           {canWrite && <ButtonLink href="/invoices/new">Add invoice</ButtonLink>}
@@ -42,9 +42,9 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
           </p>
         )}
         {rows.length === 0 ? (
-          <EmptyState title={filter === "overdue" ? "Nothing overdue" : `No ${LABELS[filter].toLowerCase()} invoices`}
-            body={filter === "unpaid" ? "Approved invoices that still have a balance appear here." : "Try another filter or search."}
-            action={canWrite && filter === "unpaid" ? <ButtonLink href="/invoices/new">Add invoice</ButtonLink> : undefined} />
+          <EmptyState title={filter === "overdue" ? "Nothing overdue" : filter === "all" ? "No invoices yet" : `No ${LABELS[filter].toLowerCase()} invoices`}
+            body={filter === "unpaid" ? "Approved invoices that still have a balance appear here." : filter === "all" && !sp.q ? "Upload a file or add an invoice by hand." : "Try another filter or search."}
+            action={canWrite && (filter === "unpaid" || filter === "all") && !sp.q ? <ButtonLink href="/invoices/new">Add invoice</ButtonLink> : undefined} />
         ) : (
           <Table>
             <thead><tr><Th>Number</Th><Th>Vendor</Th><Th>Invoice date</Th><Th>Due</Th><Th>Status</Th><Th align="right">Total</Th>{showBalance && <Th align="right">Balance</Th>}</tr></thead>

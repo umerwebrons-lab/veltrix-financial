@@ -5,6 +5,7 @@ import { inviteAction, revokeInviteAction, changeRoleAction, suspendAction } fro
 import { assignableRoles, ROLE_LABELS, type UserRole } from "@/lib/rbac";
 import { ROLE_HELP } from "@/lib/format";
 import { formatDate } from "@/lib/dates";
+import { getMailer } from "@/lib/mailer";
 import { Panel, PanelHeader, PageHeader, Select } from "@/components/ui/primitives";
 import { Table, Th, Td, Tr } from "@/components/ui/table";
 import { Badge } from "@/components/ui/status";
@@ -58,7 +59,7 @@ export default async function TeamPage() {
 
         <div className="flex flex-col gap-6">
           <Panel>
-            <PanelHeader title="Invite someone" description="Email delivery arrives with reminders (M4). For now, copy the link and send it yourself." />
+            <PanelHeader title="Invite someone" description={getMailer() ? "They get an e-mail with a link to join." : "No mail server is set up, so copy the link and send it yourself."} />
             <div className="p-5"><InviteForm action={inviteAction} roles={roleOptions} /></div>
           </Panel>
           <Panel>

@@ -50,7 +50,7 @@ export async function getSubscriptionDetail(org: string, id: string) {
   if (!row) return null;
   const [terms, prices, invs] = await Promise.all([
     db.select().from(subscriptionTerms).where(and(eq(subscriptionTerms.subscriptionId, id), eq(subscriptionTerms.organizationId, org))).orderBy(desc(subscriptionTerms.effectiveFrom)),
-    db.select().from(subscriptionPrices).where(and(eq(subscriptionPrices.subscriptionId, id), eq(subscriptionPrices.organizationId, org))).orderBy(desc(subscriptionPrices.effectiveFrom)),
+    db.select().from(subscriptionPrices).where(and(eq(subscriptionPrices.subscriptionId, id), eq(subscriptionPrices.organizationId, org))).orderBy(desc(subscriptionPrices.effectiveFrom), desc(subscriptionPrices.createdAt)),
     db.select({
       id: invoices.id, invoiceNumber: invoices.invoiceNumber, invoiceDate: invoices.invoiceDate, currency: invoices.currencyCode,
       total: invoices.totalAmount, status: invoices.status, balance: invoiceBalanceSql,

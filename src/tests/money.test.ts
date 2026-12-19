@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   toDecimal, minorUnits, roundMoney, moneyString, parseAmount, sumMoney, formatMoney,
-  computeOutstandingBalance, deriveInvoiceStatus, convertWithRate, computeBudgetUtilization,
+  computeOutstandingBalance, deriveInvoiceStatus, convertWithRate,
 } from "@/lib/money";
 
 describe("decimal safety", () => {
@@ -57,13 +57,9 @@ describe("outstanding balance", () => {
   });
 });
 
-describe("fx + budgets", () => {
+describe("fx", () => {
   it("converts with rate and target scale", () => {
     expect(convertWithRate("100", "0.9123456", "EUR").toFixed(2)).toBe("91.23");
     expect(convertWithRate("100", "151.237", "JPY").toFixed(0)).toBe("15124");
-  });
-  it("budget utilization", () => {
-    expect(computeBudgetUtilization("250", "1000")).toBe("25.00");
-    expect(computeBudgetUtilization("1", "0")).toBe("0.00");
   });
 });

@@ -4,17 +4,20 @@ import { notFound } from "next/navigation";
 import { requirePageSession, can } from "@/lib/auth/guard";
 import { getInvoiceDetail } from "@/server/queries/invoices";
 import {
-  approveInvoiceAction, voidInvoiceAction, disputeInvoiceAction, createCreditNoteAction, creditNoteStatusAction,
+  approveInvoiceAction, markInvoicePaidAction, voidInvoiceAction, disputeInvoiceAction, createCreditNoteAction, creditNoteStatusAction,
 } from "@/server/actions/invoices";
+import { requestInvoiceApprovalAction } from "@/server/actions/renewals";
+import { latestApproval } from "@/server/queries/renewals";
 import { isUuid } from "@/lib/security/validation";
 import { formatDate, todayInTz, daysBetween } from "@/lib/dates";
 import { METHOD_LABEL } from "@/lib/format";
-import { toDecimal } from "@/lib/money";
+import { formatMoney, toDecimal } from "@/lib/money";
 import { Panel, PanelHeader, PageHeader, Mono, ButtonLink, Field, Input, EmptyState } from "@/components/ui/primitives";
 import { Table, Th, Td, Tr } from "@/components/ui/table";
 import { StatusBadge, Badge } from "@/components/ui/status";
 import { Money } from "@/components/ui/money";
 import { ActionForm, ConfirmAction } from "@/components/forms/ActionForm";
+import { PaidFields } from "@/components/forms/PaidFields";
 
 export const metadata: Metadata = { title: "Invoice" };
 
@@ -31,9 +34,16 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const late = payable && i.dueDate && i.dueDate < today ? daysBetween(i.dueDate, today) : 0;
   const canApprove = can(s, "invoice:approve");
   const canWrite = can(s, "invoice:write");
+  const request = i.status === "draft" ? await latestApproval(s.organizationId, "invoice_approval", i.id) : null;
   const activeAllocs = d.allocations.filter((a) => !a.reversedAt);
   const paidVerified = activeAllocs.filter((a) => a.paymentStatus === "verified").reduce((t, a) => t.plus(a.amount), toDecimal(0));
   const pending = activeAllocs.filter((a) => a.paymentStatus === "pending").reduce((t, a) => t.plus(a.amount), toDecimal(0));
+  // Newest payment first.
+  const lastPaid = activeAllocs.find((a) => a.paymentStatus === "verified");
+  const rule = s.invoicesArrivePaid;
+  const settled = d.allocations.some((a) => !a.reversedAt && a.settlesInvoiceId === i.id);
+  const paidFields = <PaidFields today={today} on={i.paidOn ?? i.invoiceDate} method={i.paidMethod} account={i.paidAccount} />;
+  const rest = toDecimal(d.balance).minus(pending);
   const credited = d.credits.filter((c) => c.status === "approved").reduce((t, c) => t.plus(c.amount), toDecimal(0));
 
   return (
@@ -48,12 +58,20 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-panel)] border border-line bg-surface px-5 py-4">
           <div>
             <p className="font-semibold">This invoice is a draft</p>
-            <p className="text-[13px] text-muted">It isn&apos;t counted as owed until it&apos;s approved. Check it against the original first.</p>
+            {request?.status === "pending"
+              ? <p className="text-[13px] text-muted">{request.requestedByName ?? "Someone"} asked for approval on {formatDate(todayInTz(s.timezone, request.createdAt))}. {rule && i.paidOn ? `It was paid on ${formatDate(i.paidOn)}, and is recorded as paid once approved.` : "It isn't counted as owed until then."}</p>
+              : rule && i.paidOn ? <p className="text-[13px] text-muted">It was paid on {formatDate(i.paidOn)}, and is recorded as paid once it&apos;s approved.</p>
+              : <p className="text-[13px] text-muted">It isn&apos;t counted as owed until it&apos;s approved. Check it against the original first.</p>}
+            {request?.status === "rejected" && <p className="mt-1 text-[13px] text-warning-ink">Sent back by {request.resolvedByName}: {request.note}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             {canWrite && <ButtonLink href={`/invoices/${i.id}/edit`} variant="secondary">Edit draft</ButtonLink>}
-            {canApprove && <ConfirmAction action={approveInvoiceAction.bind(null, i.id)} label="Approve" variant="primary"
-              title="Approve this invoice?" body="It becomes payable and counts toward outstanding balances." />}
+            {canWrite && !canApprove && request?.status !== "pending" && <ConfirmAction action={requestInvoiceApprovalAction.bind(null, i.id)} label="Request approval" variant="primary"
+              title="Send for approval?" body="Everyone who can approve invoices is notified." />}
+            {canApprove && rule && <ConfirmAction action={approveInvoiceAction.bind(null, i.id, "paid")} label="Approve as paid" variant="primary"
+              title="Approve and record the payment?" body={`${formatMoney(i.totalAmount, cur)} is recorded as paid.`}>{paidFields}</ConfirmAction>}
+            {canApprove && <ConfirmAction action={approveInvoiceAction.bind(null, i.id, "unpaid")} label={rule ? "Approve as unpaid" : "Approve"} confirmLabel="Approve" variant={rule ? "ghost" : "primary"}
+              title={rule ? "Approve without a payment?" : "Approve this invoice?"} body="It becomes payable and counts toward outstanding balances." />}
           </div>
         </div>
       )}
@@ -148,10 +166,15 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
 
         <aside className="flex flex-col gap-6">
           <Panel className="p-5">
-            <p className="text-[13px] text-muted">Balance due</p>
+            <p className="text-[13px] text-muted">{i.status === "paid" && lastPaid ? "Paid" : "Balance due"}</p>
             <p className={`mt-1 font-display text-[28px] font-extrabold tracking-[-0.03em] ${late ? "text-danger-ink" : ""}`}>
-              {["draft", "void"].includes(i.status) ? "—" : <Money amount={d.balance} currency={cur} />}
+              {["draft", "void"].includes(i.status) ? "—" : <Money amount={i.status === "paid" && lastPaid ? paidVerified.toString() : d.balance} currency={cur} />}
             </p>
+            {i.status === "paid" && lastPaid && <p className="text-[13px] text-success-ink">{formatDate(lastPaid.paymentDate)}, {METHOD_LABEL[lastPaid.method] ?? lastPaid.method}{lastPaid.account && ` (${lastPaid.account})`}</p>}
+            {rule && payable && rest.gt(0) && can(s, "payment:write") && can(s, "payment:verify") && (
+              <div className="mt-4"><ConfirmAction action={markInvoicePaidAction.bind(null, i.id)} label="Mark as paid" variant="primary" title="Record the payment?"
+                body={`${formatMoney(rest, cur)} is recorded as paid.`}>{paidFields}</ConfirmAction></div>
+            )}
             {late > 0 && <p className="text-[13px] font-medium text-danger-ink">{late} {late === 1 ? "day" : "days"} overdue</p>}
             <dl className="mt-4 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 border-t border-line-soft pt-4 text-[13px]">
               <dt className="text-muted">Total</dt><dd className="text-right"><Money amount={i.totalAmount} currency={cur} /></dd>
@@ -180,7 +203,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
                 body="Disputed invoices can't take payments until the dispute is resolved." reason={{ label: "What's wrong?", required: true }} />}
               {i.status === "disputed" && <ConfirmAction action={disputeInvoiceAction.bind(null, i.id, false)} label="Resolve dispute" variant="primary" title="Resolve the dispute?" reason={{ label: "Resolution note" }} />}
               <ConfirmAction action={voidInvoiceAction.bind(null, i.id)} label="Void invoice" variant="ghost" danger title="Void this invoice?"
-                body="Voided invoices stay on record but no longer count as owed. Payments must be reversed first." reason={{ label: "Reason", required: true }} />
+                body={settled ? "Voided invoices stay on record. The payment recorded with it is reversed too, and its file goes back to Documents." : "Voided invoices stay on record but no longer count as owed. Payments must be reversed first."} reason={{ label: "Reason", required: true }} />
             </Panel>
           )}
           {canApprove && i.status === "draft" && (

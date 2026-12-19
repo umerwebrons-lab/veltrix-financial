@@ -1,8 +1,8 @@
 # Progress
 
-_Last updated: 2026-12-18_
+_Last updated: 2026-12-19_
 
-## Current: M3 Invoice intelligence ✅ → next: M4 Renewal engine
+## Current: M1 to M5 ✅, M6 prepared, nothing deployed → next: a test server, with the owner's approval
 
 ### M1 Foundation ✅ (commit a0e62a6)
 Schema (37 tables), PGlite dev/test harness, auth (invitations, scrypt, lockout, rate limits, TOTP MFA, recovery codes, DB sessions), RBAC, audit, design system, app shell, dashboard.
@@ -28,13 +28,13 @@ Schema (37 tables), PGlite dev/test harness, auth (invitations, scrypt, lockout,
   balance SQL had an ambiguous column on single-table queries (found by E2E, now covered by `queries.test.ts`).
 
 ### Known limits (by design, later milestones)
-- Invitation emails: link is shown to copy (SMTP in M4). Renewal schedule/forecast: M4. Reports/exports/budgets: M5.
+- None left: invitation e-mails were added on 2026-12-19, reports, exports and budgets in M5.
 
 ### Blockers / owner input
-- SMTP (M4 email), VPS access (M6). AI: free stack (Cloudflare Workers AI free tier + vendor templates + local OCR). Optional: owner adds CLOUDFLARE_ACCOUNT_ID/API_TOKEN to turn on the AI stages.
+- SMTP server for e-mail (in-app notifications work without it), VPS access (M6). AI: free stack (Cloudflare Workers AI free tier + vendor templates + local OCR). Optional: owner adds CLOUDFLARE_ACCOUNT_ID/API_TOKEN to turn on the AI stages.
 
 ### Dev notes
-- pglite-server needs `DATABASE_PREPARE=false` + `DATABASE_POOL_MAX=1` (disables prepared statements and type fetching); otherwise it can hang inside transactions.
+- The dev database (`scripts/dev-db.ts`) needs `DATABASE_PREPARE=false` + `DATABASE_POOL_MAX=1`; otherwise it can hang inside transactions. Don't run the stock `pglite-server`: it mixes up parameterized queries as soon as the app and the worker are both connected (see `dev-db.test.ts`).
 - `next start` warns about `output: standalone`; production uses `node .next/standalone/server.js`.
 
 ## M3 Invoice intelligence ✅ (2026-12-18)
@@ -58,8 +58,81 @@ Owner rule: free models and free/open-source software only. No paid software or 
 
 ### Known limits
 - Invoices are read at header level (number, dates, currency, subtotal, tax, total). Line items aren't extracted: the form starts with one line the reviewer can split.
-- OCR is English only and reads the first 3 pages. Tested on clean synthetic documents, not yet on real supplier invoices.
+- OCR is English only and reads the first 3 pages. OCR was tested on clean synthetic scans only. PDF text was also checked against five real invoices from one supplier (kept out of the repo).
 - Cloudflare/Ollama calls haven't been run live (no credentials here); ClamAV was only tested for the "unreachable" case.
-- Documents waiting for the next day's AI allowance are retried by hand ("Read again") until the M4 worker calls `retryAwaitingBudget()`.
+- Documents waiting for the next day's AI allowance are retried hourly by the worker (M4), or by hand ("Read again").
 
-## Next: M4 Renewal engine
+## M4 Renewal engine ✅ (2026-12-19)
+
+### Done
+- Schedule, decisions, approvals, reminders and background jobs: see RENEWAL_ENGINE.md.
+- Pages: `/renewals` (next 90 days, decide soon, 12 months, past, calendar), `/renewals/[id]`, `/approvals` (renewals, invoices, payments), `/notifications`;
+  next billing dates on the subscription page, "Request approval" on draft invoices, approval count in the sidebar.
+- E-mail through any SMTP server (nodemailer, free); without one, notifications are in-app only.
+- Reader rules (`2026.12-2`): label and value blocks set apart, dates wrapped over two lines, unreadable glyphs, and "total including tax" vs zero balance lines.
+- Migration 0003 (also opens verification requests for payments that were already pending).
+
+### Verified
+- `npm test`: 209 tests (new: `recurrence.test.ts` 16, `renewals.test.ts` 25, `dev-db.test.ts` 2).
+- `npm run test:e2e`: 23 tests in 4 flows against the production build, with the worker running. `renewals-flow.spec.ts` (8) needs `E2E_RENEWALS_INVITE_TOKEN`.
+- Bugs found and fixed: a new price couldn't be agreed for a subscription's first billing date; decisions put off by more than a month were never brought up again;
+  settled approvals stayed in the unread list; the stock dev database mixed up queries from the app and the worker.
+
+### Known limits
+- Real e-mail delivery hasn't been tried (no SMTP server here); tests use a fake mailer.
+- The worker ran on the dev database only, through an adapter. Its direct connection to a real Postgres server was tested in M6.
+- Billing terms that start on the first billing date can't be replaced from that same day (prices can).
+
+## Invoices arrive paid ✅ (2026-12-19)
+
+Owner decision: invoices are added after they've been paid, so they must never show as due. Full rule: FINANCIAL_RULES 17.
+
+- Confirming an invoice (upload or manual) approves it and records its payment in one step; the payment date and card are read from the document.
+- "Approve as paid" and "Mark as paid" for drafts and invoices that were already open; voiding undoes the payment, the renewal link and the document link.
+- Invoices opens on "All" and the dashboard shows "Recently paid" instead of an empty overdue list. Setting: Settings → Organization.
+- Migration 0004 (no existing invoice is changed by it).
+- `npm test`: 227 tests (new: `paid-rule.test.ts` 15, reader 3). `npm run test:e2e`: 25 tests; `finance-flow` runs with the rule off. Run onboarding with `E2E_EMAIL` set to the invited address.
+- Known limit: a payment recorded by hand before the invoice was added isn't matched to it. Untick "Already paid" and apply that payment instead.
+
+## M5 Analytics, domains and hosting ✅ (2026-12-19)
+
+### Done
+- **Domains and hosting** (`/domains`): the owner's sheet as a list (status, auto-renew, provider, username, renewal cost, tenure, date, comments); add, edit, delete, mark as renewed, "expiring soon" (60 days), reminders, and their cost in the dashboard and forecasts.
+- **Reports** (`/reports`, `/reports/forecast`, `/reports/rates`): paid or billed by vendor, category, subscription, department, month or single entry, compared with the period before; 3, 6 or 12 months ahead; exchange rates by hand. Missing rates are asked for, never guessed.
+- **Budgets** (`/budgets`): limits that repeat, history, changes from this or the next period, alerts.
+- **Exports**: every report, budgets and domains as CSV or Excel (own small writer, `src/lib/export.ts`).
+- Migrations 0005 and 0006 (additive). Rules: FINANCIAL_RULES 8, 11, 18, 19.
+
+## M6 Production readiness: prepared, not deployed (2026-12-19)
+
+### Done
+- Audit log page, CSP nonces, permission test for every action, page and route, cross-organization tests.
+- Compose stack rewritten for the current settings (migrations before start, shared uploads, database without internet access), `.dockerignore`, backup and restore scripts, DEPLOYMENT.md.
+
+### Verified
+- `npm test`: 353 tests. `npm run test:e2e`: 32 tests in 5 flows against the production build; `analytics-flow.spec.ts` (7) needs `E2E_ANALYTICS_INVITE_TOKEN`.
+- The Excel export was opened with openpyxl. The app builds with no environment variables set, as in Docker.
+- On a real PostgreSQL 17.10 server (portable, local, thrown away afterwards): migrations (twice, the second changes nothing), all 32 browser tests, the worker's own connection, two workers given the same daily runs three times over (each ran once, no duplicate messages), and `backup.sh` + `restore.sh`: every table, trigger, index and uploaded file was identical after the restore.
+- Bugs found and fixed: hidden labels in tables made pages scroll sideways on phones; images would have contained `.env.local` and local data.
+
+### Not verified
+- Docker images and the compose stack (no Docker here), so also the backup scripts inside their container; real e-mail delivery, live AI calls.
+
+### Next
+- Owner input: server access, SMTP, approval to deploy to a test server. Then the DEPLOYMENT.md steps, including the restore drill.
+
+## Dashboard, month comparison, access levels, remembered devices ✅ (2026-12-19)
+- Dashboard per access level: filterable renewals (all, next 7 days, this month, next month, by type), 3D spending chart and breakdown, month comparison, needs attention, budgets, activity, access levels. Payment amounts are no longer shown to people without `payment:read`.
+- `/reports/month` with export and a monthly summary notification (FINANCIAL_RULES 20). `/account`: own access and remembered devices (SECURITY). New role: supervisor.
+- `npm run demo -- --slug name` fills an empty organization with made-up data.
+- Browser tests: `dashboard-flow.spec.ts` (6) needs `E2E_DASHBOARD_INVITE_TOKEN`, `E2E_DASHBOARD_SLUG`, `E2E_DASHBOARD_EMAIL`.
+- Known limits: the summary email needs SMTP. Domains and hosting only show as expected costs; what was paid for them counts through their invoices.
+
+## Logo, passwords, invitation e-mails, error pages ✅ (2026-12-19)
+- Logo across the app, browser tab, home screen, e-mails and README (DESIGN_SYSTEM, "Logo").
+- Change your password on `/account`; "Forgot your password?" on the sign-in page (needs SMTP), or `npm run reset-link -- --email person@example.com` on the server (SECURITY). Migration 0008.
+- Invitations are e-mailed when SMTP is set up; the link can still be copied.
+- Branded "Page not found" and error pages. Unused starter images removed.
+- `npm test`: 403 tests. `npm run test:e2e`: 48 tests in 7 flows; `account-flow.spec.ts` (10) needs `E2E_ACCOUNT_INVITE_TOKEN` and `E2E_ACCOUNT_EMAIL`, its e-mail part also `E2E_SMTP_PORT`.
+- E-mail was sent over a real SMTP connection to a test server on this computer; a real provider hasn't been tried.
+- Known limit: someone who loses both their phone and their recovery codes can't reset two-step verification themselves.

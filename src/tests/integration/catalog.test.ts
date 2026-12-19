@@ -4,6 +4,7 @@ import { createTestDb } from "../helpers/db";
 import { makeOrg } from "../helpers/fixtures";
 import * as s from "@/db/schema";
 import type { DB } from "@/db";
+import { addDaysIso, todayInTz } from "@/lib/dates";
 import { DomainError, type Actor } from "@/server/domain/common";
 import { createVendor, updateVendor, addVendorAlias, matchVendor, normalizeVendorName, setVendorArchived } from "@/server/domain/vendors";
 import { createReference, setReferenceArchived } from "@/server/domain/reference";
@@ -99,6 +100,19 @@ describe("subscriptions", () => {
     expect((await db.select().from(s.subscriptions)).length).toBe(before);
   });
 
+  it("replaces a price that hasn't started, and keeps it in the history", async () => {
+    const start = addDaysIso(todayInTz("UTC"), 20), dayBefore = addDaysIso(start, -1);
+    const { id } = await createSubscription(A.finance_operator!, { ...base(), anchorDate: start });
+    await changePrice(A.finance_operator!, id, { amount: "90", currency: "USD", effectiveFrom: start, reason: "Agreed before signing" });
+    expect((await getPriceHistory(A.owner!.organizationId, id)).map((h) => [h.amount, h.effectiveFrom, h.effectiveTo])).toEqual([
+      ["90.000000", start, null],
+      ["120.000000", start, dayBefore],
+    ]);
+    const due = await db.select().from(s.renewalOccurrences).where(eq(s.renewalOccurrences.subscriptionId, id));
+    expect(due.length).toBeGreaterThan(5);
+    expect(new Set(due.map((o) => o.expectedAmount))).toEqual(new Set(["90.000000"]));
+  });
+
   it("keeps price history without overlaps and flags increases", async () => {
     const { id } = await createSubscription(A.finance_operator!, base());
     await expect(changePrice(A.finance_operator!, id, { amount: "150", currency: "USD", effectiveFrom: "2026-01-15" })).rejects.toSatisfy(err("invalid"));
@@ -181,13 +195,13 @@ describe("settings", () => {
   it("is owner-only and locks base currency once money exists", async () => {
     const o = await makeOrg(db, ["owner", "finance_admin", "finance_operator", "approver"]);
     const owner = o.actors.owner!;
-    await expect(updateOrganizationSettings(o.actors.finance_admin!, { name: "X", baseCurrency: "USD", timezone: "UTC", requireMfa: true })).rejects.toSatisfy(err("forbidden"));
-    await updateOrganizationSettings(owner, { name: "Renamed", baseCurrency: "EUR", timezone: "Europe/Berlin", requireMfa: true });
+    await expect(updateOrganizationSettings(o.actors.finance_admin!, { name: "X", baseCurrency: "USD", timezone: "UTC", requireMfa: true, invoicesArrivePaid: true })).rejects.toSatisfy(err("forbidden"));
+    await updateOrganizationSettings(owner, { name: "Renamed", baseCurrency: "EUR", timezone: "Europe/Berlin", requireMfa: true, invoicesArrivePaid: true });
     expect((await getOrganizationSettings(owner)).baseCurrencyLocked).toBe(false);
     const v = await createVendor(owner, { name: "Vendor", defaultCurrency: "EUR" });
     await createInvoice(o.actors.finance_operator!, { vendorId: v.id, invoiceNumber: "1", invoiceDate: "2026-11-01", currency: "EUR", lines: [{ description: "x", quantity: "1", unitAmount: "1" }] });
     expect((await getOrganizationSettings(owner)).baseCurrencyLocked).toBe(true);
-    await expect(updateOrganizationSettings(owner, { name: "Renamed", baseCurrency: "USD", timezone: "UTC", requireMfa: true })).rejects.toSatisfy(err("conflict"));
-    await expect(updateOrganizationSettings(owner, { name: "Renamed", baseCurrency: "EUR", timezone: "Nowhere/Land", requireMfa: true })).rejects.toSatisfy(err("invalid"));
+    await expect(updateOrganizationSettings(owner, { name: "Renamed", baseCurrency: "USD", timezone: "UTC", requireMfa: true, invoicesArrivePaid: true })).rejects.toSatisfy(err("conflict"));
+    await expect(updateOrganizationSettings(owner, { name: "Renamed", baseCurrency: "EUR", timezone: "Nowhere/Land", requireMfa: true, invoicesArrivePaid: true })).rejects.toSatisfy(err("invalid"));
   });
 });

@@ -8,7 +8,7 @@ const shots = process.env["E2E_SCREENSHOTS"];
 const password = "Synthetic-Pass-123!";
 const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
-test.describe.serial("M3 documents: upload → read → review → draft invoice", () => {
+test.describe.serial("M3 documents: upload → read → review → paid invoice", () => {
   test.skip(!token, "E2E_DOCS_INVITE_TOKEN not set");
   let page: Page;
 
@@ -61,7 +61,7 @@ test.describe.serial("M3 documents: upload → read → review → draft invoice
     await expect(page.getByLabel("Vendor").locator("option:checked")).toHaveText("Northwind Cloud, Inc.");
   });
 
-  test("pre-fills the form, shows the page image, and creates a draft linked to the file", async () => {
+  test("pre-fills the form, shows the page image, and saves a paid invoice linked to the file", async () => {
     await expect(page.getByLabel("Invoice number")).toHaveValue("NW-2026-0042");
     await expect(page.getByLabel("Invoice date")).toHaveValue("2026-11-03");
     await expect(page.getByLabel("Due date")).toHaveValue("2026-12-03");
@@ -72,10 +72,16 @@ test.describe.serial("M3 documents: upload → read → review → draft invoice
     await page.mouse.wheel(0, -5000);
     await shot(page, "20-document-review");
 
-    await page.getByRole("button", { name: "Create draft invoice" }).click();
+    await expect(page.getByLabel("Already paid")).toBeChecked();
+    await expect(page.getByLabel("Paid on")).toHaveValue("2026-11-03");
+    await expect(page.getByText("No payment date on the document, so the invoice date is used.")).toBeVisible();
+    await page.getByLabel("How it was paid").selectOption({ label: "Card" });
+    await page.getByRole("button", { name: "Save as paid" }).click();
     await expect(page.getByRole("heading", { name: "Invoice NW-2026-0042" })).toBeVisible();
-    await expect(page.getByText("This invoice is a draft")).toBeVisible();
-    await expect(page.getByText(/1,500\.00/).first()).toBeVisible();
+    await expect(page.getByText("This invoice is a draft")).toHaveCount(0);
+    await expect(page.locator("aside").getByText("3 Nov 2026, Card")).toBeVisible();
+    await expect(page.getByRole("row", { name: /Card Verified USD 1,500\.00/ })).toBeVisible();
+    await shot(page, "24-invoice-paid");
     await page.getByRole("link", { name: "View document" }).click();
     await expect(page.getByText("Linked to invoice NW-2026-0042")).toBeVisible();
   });
@@ -85,13 +91,75 @@ test.describe.serial("M3 documents: upload → read → review → draft invoice
     await openWhenRead("scan-copy.pdf");
     await expect(page.getByText("local text recognition (OCR)", { exact: false })).toBeVisible();
     await expect(page.getByText("Invoice NW-2026-0042 from this vendor is already recorded")).toBeVisible();
-    await page.getByRole("button", { name: "Create draft invoice" }).click();
+    await expect(page.getByLabel("How it was paid").locator("option:checked")).toHaveText("Card"); // as this vendor was paid last time
+    await page.getByRole("button", { name: "Save as paid" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "already recorded" })).toBeVisible();
 
     await page.getByRole("button", { name: "Reject" }).click();
     await page.getByLabel("Reason").fill("Scan of an invoice we already have");
     await page.getByRole("button", { name: "Reject" }).click();
     await expect(page.getByText("Scan of an invoice we already have")).toBeVisible();
+  });
+
+  test("reads the printed payment date and card, and nothing ends up due", async () => {
+    await upload("northwind-dec.pdf", await textPdf([
+      "Northwind Cloud, Inc.", "INVOICE", "Invoice number: NW-2026-0050", "Invoice date: 1 December 2026", "Due date: 1 December 2026",
+      "Subtotal USD 100.00", "Tax USD 20.00", "Total USD 120.00", "Payment method: Visa ending in 4242", "Paid on 2 December 2026", "Balance USD 0.00",
+    ]));
+    await openWhenRead("northwind-dec.pdf");
+    await expect(page.getByLabel("Paid on")).toHaveValue("2026-12-02");
+    await expect(page.getByText("Read from the document.")).toBeVisible();
+    await expect(page.getByLabel("Paid from")).toHaveValue("Visa 4242");
+    await page.getByLabel("Paid on").scrollIntoViewIfNeeded();
+    await shot(page, "25-document-paid");
+    await page.getByRole("button", { name: "Save as paid" }).click();
+    await expect(page.getByRole("heading", { name: "Invoice NW-2026-0050" })).toBeVisible();
+
+    await page.goto("/invoices");
+    await expect(page.getByRole("row", { name: /NW-2026-0050/ }).getByText("Paid", { exact: true })).toBeVisible();
+    await expect(page.getByText("Overdue", { exact: true })).toHaveCount(1); // only the filter tab
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Recently paid" })).toBeVisible();
+    await expect(page.getByText("0 invoices past due")).toBeVisible();
+    await expect(page.getByText("NW-2026-0050")).toBeVisible();
+    await shot(page, "26-dashboard-paid");
+  });
+
+  test("an invoice added as unpaid can be marked as paid, and voiding it undoes the payment", async () => {
+    const draft = async (number: string) => {
+      await page.goto("/invoices/new");
+      await page.getByLabel("Vendor").selectOption({ label: "Northwind Cloud, Inc." });
+      await page.getByLabel("Invoice number").fill(number);
+      await page.getByLabel("Line 1 description").fill("Support");
+      await page.getByLabel("Line 1 unit price").fill("30");
+      await page.getByLabel("Already paid").uncheck();
+      await page.getByRole("button", { name: "Save draft" }).click();
+      await expect(page.getByText("This invoice is a draft")).toBeVisible();
+    };
+    const form = page.locator("main form");
+    await draft("NW-3001");
+    await page.getByRole("button", { name: "Approve as unpaid" }).click();
+    await form.getByRole("button", { name: "Approve" }).click();
+    await expect(page.locator("aside").getByText("Balance due")).toBeVisible();
+    await page.getByRole("button", { name: "Mark as paid" }).click();
+    await page.getByLabel("How it was paid").selectOption({ label: "Bank transfer" });
+    await shot(page, "27-mark-as-paid");
+    await form.getByRole("button", { name: "Mark as paid" }).click();
+    await expect(page.locator("aside").getByText(/Bank transfer/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Void invoice" }).click();
+    await expect(page.getByText(/The payment recorded with it is reversed too/)).toBeVisible();
+    await page.getByLabel("Reason").fill("Wrong amount");
+    await form.getByRole("button", { name: "Void invoice" }).click();
+    await expect(page.getByText(/^Voided/)).toBeVisible();
+    await expect(page.getByText("Allocation reversed")).toBeVisible();
+
+    await draft("NW-3002");
+    await page.getByRole("button", { name: "Approve as paid" }).click();
+    await page.getByLabel("How it was paid").selectOption({ label: "Card" });
+    await form.getByRole("button", { name: "Approve as paid" }).click();
+    await expect(page.getByText("This invoice is a draft")).toHaveCount(0);
+    await expect(page.locator("aside").getByText(/, Card$/)).toBeVisible();
   });
 
   test("leaves unclear values empty and says why", async () => {

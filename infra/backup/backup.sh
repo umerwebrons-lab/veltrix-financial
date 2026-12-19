@@ -1,37 +1,29 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/sh
+# Backs up the database and the uploaded documents, checks the result, then removes old backups.
+# Connection: the usual PGHOST, PGDATABASE, PGUSER, PGPASSWORD.
+set -eu
+umask 077
 
-: "${DATABASE_URL:?DATABASE_URL must be set}"
-: "${S3_BUCKET:?S3_BUCKET must be set}"
-: "${S3_ENDPOINT:?S3_ENDPOINT must be set}"
+DIR="${BACKUP_DIR:-/backups}"
+UPLOADS="${UPLOADS_DIR:-/data/uploads}"
+KEEP="${BACKUP_KEEP_DAYS:-30}"
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+TMP="$DIR/.partial-$STAMP"
 
-TIMESTAMP=$(date -u +"%Y%m%dT%H%M%SZ")
-BACKUP_FILE="/tmp/backup-${TIMESTAMP}.sql.gz"
+case "$KEEP" in ''|*[!0-9]*) echo "BACKUP_KEEP_DAYS must be a number" >&2; exit 1 ;; esac
+mkdir -p "$TMP"
+trap 'rm -rf "$TMP"' EXIT
 
-echo "[backup] Starting PostgreSQL dump at ${TIMESTAMP}"
-pg_dump "${DATABASE_URL}" | gzip > "${BACKUP_FILE}"
+# The database first: every document it mentions already exists by the time the files are copied.
+pg_dump --format=custom --no-owner --no-privileges --file="$TMP/database.dump"
+pg_restore --list "$TMP/database.dump" | grep -q "TABLE DATA public organizations" || { echo "The dump has no data in it" >&2; exit 1; }
+tar -czf "$TMP/uploads.tar.gz" -C "$UPLOADS" .
+tar -tzf "$TMP/uploads.tar.gz" > /dev/null
+(cd "$TMP" && sha256sum database.dump uploads.tar.gz > SHA256SUMS)
 
-OBJECT_KEY="backups/db/backup-${TIMESTAMP}.sql.gz"
-echo "[backup] Uploading to s3://${S3_BUCKET}/${OBJECT_KEY}"
-aws s3 cp "${BACKUP_FILE}" "s3://${S3_BUCKET}/${OBJECT_KEY}" \
-  --endpoint-url "${S3_ENDPOINT}" \
-  --storage-class STANDARD_IA
+mv "$TMP" "$DIR/$STAMP"
+trap - EXIT
+echo "Backup $STAMP finished: $(du -sh "$DIR/$STAMP" | cut -f1)"
 
-rm -f "${BACKUP_FILE}"
-echo "[backup] Done — ${OBJECT_KEY}"
-
-# Prune backups older than 30 days
-echo "[backup] Pruning backups older than 30 days"
-CUTOFF=$(date -u -d "30 days ago" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || date -u -v-30d +"%Y-%m-%dT%H:%M:%SZ")
-aws s3 ls "s3://${S3_BUCKET}/backups/db/" \
-  --endpoint-url "${S3_ENDPOINT}" \
-  | awk '{print $4}' \
-  | while read -r key; do
-      FILE_DATE=$(echo "$key" | grep -oP '\d{8}T\d{6}Z' || true)
-      if [[ -n "$FILE_DATE" && "$FILE_DATE" < "${CUTOFF//-/}" ]]; then
-        echo "[backup] Deleting old backup: $key"
-        aws s3 rm "s3://${S3_BUCKET}/backups/db/$key" --endpoint-url "${S3_ENDPOINT}"
-      fi
-    done
-
-echo "[backup] Pruning complete"
+# Only reached after a good backup, so a broken one never pushes out the last good one.
+find "$DIR" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*T[0-9]*Z' -mtime "+$KEEP" -exec rm -rf {} +

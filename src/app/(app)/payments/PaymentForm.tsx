@@ -2,12 +2,10 @@
 import { useState } from "react";
 import { ButtonLink, Field, Input, Select, Textarea } from "@/components/ui/primitives";
 import { ActionForm } from "@/components/forms/ActionForm";
+import { METHOD_LABEL } from "@/lib/format";
 import { parseAmount } from "@/lib/money";
 import type { ActionState } from "@/server/actions/runtime";
 import { AllocationRows, type AllocatableInvoice } from "./AllocationPicker";
-
-const METHODS = [["bank_transfer", "Bank transfer"], ["wire", "Wire"], ["ach", "ACH"], ["credit_card", "Credit card"], ["debit_card", "Debit card"],
-  ["direct_debit", "Direct debit"], ["check", "Cheque"], ["other", "Other"]] as const;
 
 export function PaymentForm({ action, vendors, currencies, invoices, today, preset, idempotencyKey }: {
   action: (s: ActionState, f: FormData) => Promise<ActionState>;
@@ -48,7 +46,7 @@ export function PaymentForm({ action, vendors, currencies, invoices, today, pres
           </Select>
         </Field>
         <Field label="Method" htmlFor="method">
-          <Select id="method" name="method" defaultValue="bank_transfer">{METHODS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
+          <Select id="method" name="method" defaultValue="bank_transfer">{Object.entries(METHOD_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
         </Field>
         <Field label="Reference" htmlFor="reference" hint="Bank or card transaction reference.">
           <Input id="reference" name="reference" maxLength={200} className="font-mono" autoComplete="off" />

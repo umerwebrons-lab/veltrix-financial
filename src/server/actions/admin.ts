@@ -15,10 +15,11 @@ async function appUrl(): Promise<string> {
 
 export async function inviteAction(_: ActionState, f: FormData): Promise<ActionState> {
   try {
-    const { token } = await inviteMember(await actor("team:manage"), { email: str(f, "email"), role: str(f, "role") });
+    const { token, email } = await inviteMember(await actor("team:manage"), { email: str(f, "email"), role: str(f, "role") });
     refresh();
-    // Shown once; only the hash is stored. Email delivery arrives with SMTP in M4.
-    return ok("Invitation created. Copy the link now — it won't be shown again.", { inviteUrl: `${await appUrl()}/invite/${token}` });
+    // Shown once; only the hash is stored.
+    const message = { sent: "Invitation e-mailed.", failed: "Invitation created, but the e-mail couldn't be sent. Copy the link instead.", off: "Invitation created. Copy the link now, it won't be shown again." }[email];
+    return ok(message, { inviteUrl: `${await appUrl()}/invite/${token}`, emailed: email === "sent" });
   } catch (e) { return fail(e); }
 }
 
@@ -44,6 +45,7 @@ export async function updateSettingsAction(_: ActionState, f: FormData): Promise
   try {
     await updateOrganizationSettings(await actor("settings:write"), {
       name: str(f, "name"), baseCurrency: str(f, "baseCurrency"), timezone: str(f, "timezone"), requireMfa: bool(f, "requireMfa"),
+      invoicesArrivePaid: bool(f, "invoicesArrivePaid"),
     });
   } catch (e) { return fail(e); }
   refresh();

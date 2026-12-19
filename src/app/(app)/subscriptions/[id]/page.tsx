@@ -5,6 +5,7 @@ import { requirePageSession, can } from "@/lib/auth/guard";
 import { getSubscriptionDetail } from "@/server/queries/subscriptions";
 import { listCurrencies, listReferenceOptions, listMemberOptions } from "@/server/queries/catalog";
 import { listVendorOptions } from "@/server/domain/vendors";
+import { listSubscriptionRenewals } from "@/server/queries/renewals";
 import { updateSubscriptionAction, changePriceAction, changeTermsAction, lifecycleAction } from "@/server/actions/subscriptions";
 import { isUuid } from "@/lib/security/validation";
 import { formatDate, todayInTz } from "@/lib/dates";
@@ -50,6 +51,7 @@ export default async function SubscriptionPage({ params }: { params: Promise<{ i
     ? await Promise.all([listVendorOptions(s.organizationId, [sub.vendorId]), listCurrencies(), listReferenceOptions(s.organizationId), listMemberOptions(s.organizationId)])
     : [[], [], null, []];
   const seeMoney = can(s, "invoice:read");
+  const upcoming = can(s, "renewal:read") ? await listSubscriptionRenewals(s.organizationId, sub.id, today) : [];
 
   return (
     <>
@@ -70,7 +72,7 @@ export default async function SubscriptionPage({ params }: { params: Promise<{ i
               <tbody>{d.prices.map((pr) => (
                 <Tr key={pr.id}>
                   <Td>{formatDate(pr.effectiveFrom)}</Td>
-                  <Td className="text-ink-2">{pr.effectiveTo ? formatDate(pr.effectiveTo) : <span className="font-medium text-success-ink">Current</span>}</Td>
+                  <Td className="text-ink-2">{pr.effectiveTo ? (pr.effectiveTo < pr.effectiveFrom ? "Replaced before it started" : formatDate(pr.effectiveTo)) : <span className="font-medium text-success-ink">Current</span>}</Td>
                   <Td className="text-ink-2">{pr.changeReason ?? <span className="text-faint">—</span>}</Td>
                   <Td align="right"><Money amount={pr.amount} currency={pr.currencyCode} /></Td>
                 </Tr>
@@ -144,10 +146,24 @@ export default async function SubscriptionPage({ params }: { params: Promise<{ i
               {sub.resumeDate && <Fact label="Resumes">{formatDate(sub.resumeDate)}</Fact>}
               {sub.cancellationEffectiveDate && <Fact label="Ends">{formatDate(sub.cancellationEffectiveDate)}</Fact>}
             </dl>
-            <p className="mt-4 rounded-[var(--radius-control)] bg-secondary-soft px-3 py-2 text-[12.5px] text-secondary">
-              Upcoming renewals are scheduled from these terms in M4. Forecasts are never treated as invoices.
-            </p>
           </Panel>
+
+          {upcoming.length > 0 && (
+            <Panel>
+              <PanelHeader title="Next billing dates" description="Forecast from these terms, not invoices." />
+              <ul className="divide-y divide-line-soft">
+                {upcoming.map((r) => (
+                  <li key={r.id} className="flex items-center justify-between gap-3 px-5 py-2.5 text-[13px]">
+                    <div>
+                      <Link href={`/renewals/${r.id}`} className="font-medium hover:text-primary">{formatDate(r.date)}</Link>
+                      {r.status !== "renewed" && r.noticeDeadline !== r.date && <p className="text-muted">Cancel by {formatDate(r.noticeDeadline, { day: "numeric", month: "short" })}</p>}
+                    </div>
+                    <div className="text-right"><Money amount={r.amount} currency={r.currency} />{r.status !== "scheduled" && <div className="mt-0.5"><StatusBadge status={r.status} /></div>}</div>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
 
           {canWrite && (
             <Panel className="p-5">

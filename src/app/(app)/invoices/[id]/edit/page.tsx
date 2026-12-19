@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
-import { requirePageSession } from "@/lib/auth/guard";
+import { requirePageSession, can } from "@/lib/auth/guard";
 import { getInvoiceDetail } from "@/server/queries/invoices";
 import { listCurrencies, listReferenceOptions } from "@/server/queries/catalog";
 import { listVendorOptions } from "@/server/domain/vendors";
@@ -30,6 +30,7 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
       <Panel className="max-w-5xl p-6">
         <InvoiceForm action={updateInvoiceAction.bind(null, id)} submitLabel="Save draft" vendors={vendors} subscriptions={subscriptions}
           categories={refs.categories} currencies={currencies} today={todayInTz(s.timezone)} cancelHref={`/invoices/${id}`}
+          paidRule={s.invoicesArrivePaid ? { canConfirm: can(s, "invoice:approve"), initial: i.paidOn ? { on: i.paidOn, method: i.paidMethod, account: i.paidAccount } : null } : undefined}
           initial={{ ...i, currency: i.currencyCode, lines: d.lines }} />
       </Panel>
     </>

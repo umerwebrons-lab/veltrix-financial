@@ -1,5 +1,6 @@
 "use client";
 import { useActionState } from "react";
+import Link from "next/link";
 import { Field, Input, FormError } from "@/components/ui/primitives";
 import { loginAction } from "../actions";
 import { SubmitButton } from "../SubmitButton";
@@ -16,6 +17,7 @@ export function LoginForm() {
         <Input id="password" name="password" type="password" autoComplete="current-password" required autoFocus={Boolean(state?.email)} />
       </Field>
       <SubmitButton pendingLabel="Signing in…">Sign in</SubmitButton>
+      <Link href="/forgot-password" className="self-center text-[13px] font-medium text-primary hover:underline">Forgot your password?</Link>
     </form>
   );
 }

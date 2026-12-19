@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Veltrix">
+  <rect width="64" height="64" rx="14" fill="#4F46E5"/>
+  <path fill="#fff" d="M9 14H22L32 38H45L40 50H24Z"/>
+  <path fill="#fff" d="M37 26H50L46.67 34H33.67Z"/>
+  <path fill="#6EE7B7" d="M42 14H55L51.67 22H38.67Z"/>
+</svg>

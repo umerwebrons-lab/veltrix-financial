@@ -1,9 +1,11 @@
 import { and, eq, isNull, gt, asc, desc, sql } from "drizzle-orm";
 import { db, type DbOrTx } from "@/db";
-import { memberships, users, invitations, sessions } from "@/db/schema";
+import { memberships, users, invitations, organizations, sessions } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
-import { assignableRoles, ROLES, type UserRole } from "@/lib/rbac";
-import { createInvitation } from "@/lib/auth/service";
+import { log } from "@/lib/logger";
+import { getMailer, invitationMail } from "@/lib/mailer";
+import { assignableRoles, ROLES, ROLE_LABELS, type UserRole } from "@/lib/rbac";
+import { createInvitation, revokeTrustedDevices } from "@/lib/auth/service";
 import { type Actor, DomainError, assertCan, auditActor } from "./common";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -29,8 +31,8 @@ function assertAssignable(actor: Actor, role: string): UserRole {
   return role as UserRole;
 }
 
-/** Returns the raw invitation token once; only its hash is stored. */
-export async function inviteMember(actor: Actor, input: { email: string; role: string }): Promise<{ token: string; invitationId: string }> {
+/** Returns the raw invitation token once; only its hash is stored. Also e-mails it when a mail server is set up. */
+export async function inviteMember(actor: Actor, input: { email: string; role: string }): Promise<{ token: string; invitationId: string; email: "sent" | "failed" | "off" }> {
   assertCan(actor, "team:manage");
   const role = assertAssignable(actor, input.role);
   const email = input.email.trim().toLowerCase();
@@ -38,7 +40,18 @@ export async function inviteMember(actor: Actor, input: { email: string; role: s
   const [existing] = await db.select({ id: memberships.id }).from(memberships).innerJoin(users, eq(users.id, memberships.userId))
     .where(and(eq(memberships.organizationId, actor.organizationId), eq(users.email, email)));
   if (existing) throw new DomainError("duplicate", "That person is already a member of this organization.");
-  return createInvitation({ organizationId: actor.organizationId, email, role, invitedBy: actor.userId });
+  const invitation = await createInvitation({ organizationId: actor.organizationId, email, role, invitedBy: actor.userId });
+  const mailer = getMailer();
+  if (!mailer) return { ...invitation, email: "off" };
+  try {
+    const [org] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, actor.organizationId));
+    await mailer.send(invitationMail({ to: email, organization: org!.name, role: ROLE_LABELS[role], token: invitation.token }));
+    return { ...invitation, email: "sent" };
+  } catch (e) {
+    // The invitation itself is fine: its link can still be copied.
+    log.warn("email.invitation_failed", { invitation_id: invitation.invitationId, error: e instanceof Error ? e.message : String(e) });
+    return { ...invitation, email: "failed" };
+  }
 }
 
 export async function revokeInvitation(actor: Actor, invitationId: string): Promise<void> {
@@ -93,14 +106,15 @@ export async function setMemberSuspended(actor: Actor, userId: string, suspended
     const m = await lockMembership(tx, actor, userId);
     const next = suspended ? "suspended" : "active";
     if (m.status === next) return;
-    if (m.role === "owner" && actor.role !== "owner") throw new DomainError("forbidden", "Only an owner can suspend or restore an owner.");
+    if (m.role === "owner" && actor.role !== "owner") throw new DomainError("forbidden", "Only a super admin can suspend or restore a super admin.");
     if (suspended && m.role === "owner" && (await activeOwnerCount(tx, actor.organizationId)) <= 1) {
-      throw new DomainError("conflict", "You can't suspend the last active owner.");
+      throw new DomainError("conflict", "You can't suspend the last active super admin.");
     }
     await tx.update(memberships).set({ status: next }).where(eq(memberships.id, m.id));
     if (suspended) {
       await tx.update(sessions).set({ revokedAt: new Date() })
         .where(and(eq(sessions.userId, userId), eq(sessions.organizationId, actor.organizationId), isNull(sessions.revokedAt)));
+      await revokeTrustedDevices(tx, userId);
     }
     await writeAudit(tx, auditActor(actor), { action: suspended ? "team.suspend" : "team.reactivate", resourceType: "membership", resourceId: m.id, before: { status: m.status }, after: { status: next } });
   });

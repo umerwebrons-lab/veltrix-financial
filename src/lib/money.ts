@@ -84,15 +84,7 @@ export function deriveInvoiceStatus(current: string, total: MoneyInput, outstand
   return "open";
 }
 
-export function computeBudgetUtilization(spent: MoneyInput, budget: MoneyInput): string {
-  const b = toDecimal(budget);
-  if (b.isZero()) return "0.00";
-  return toDecimal(spent).div(b).mul(100).toFixed(2);
-}
-
-export const computeBudgetVariance = (budget: MoneyInput, spent: MoneyInput) => toDecimal(budget).minus(toDecimal(spent));
-
-/** Convert using an explicit rate (quote per 1 base). Rate lookup lives in src/server/fx.ts. */
+/** Convert using an explicit rate (quote per 1 base). Rate lookup lives in src/server/finance/fx.ts. */
 export function convertWithRate(amount: MoneyInput, rate: MoneyInput, toCurrency: string): Decimal {
   return roundMoney(toDecimal(amount).mul(toDecimal(rate)), toCurrency, "half_even");
 }

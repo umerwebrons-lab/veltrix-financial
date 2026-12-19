@@ -7,8 +7,9 @@ import { parseAmount, toDecimal, Decimal, minorUnits } from "@/lib/money";
 import { type Actor, DomainError, assertCan, auditActor, assertCurrency, assertIsoDate, clean, isUniqueViolation } from "./common";
 import { invoiceLedgers, recomputeInvoiceStatuses } from "./ledger";
 import { addDaysIso } from "@/lib/dates";
+import { openApproval, resolveApproval } from "@/server/approvals";
 
-export const PAYMENT_METHODS = ["bank_transfer", "credit_card", "debit_card", "ach", "wire", "check", "direct_debit", "other"] as const;
+export const PAYMENT_METHODS = ["bank_transfer", "card", "credit_card", "debit_card", "ach", "wire", "check", "direct_debit", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export type AllocationInput = { invoiceId: string; amount: string };
 
@@ -18,6 +19,15 @@ function amountOrThrow(raw: string, currency: string, label = "Amount"): Decimal
   const a = parseAmount(raw, currency);
   if (!a || a.lte(0)) throw new DomainError("invalid", `${label} must be a positive amount in ${currency}.`);
   return a;
+}
+
+/** A payment is money that has already moved. One day of slack for timezones; anything later is a forecast. */
+function assertPaymentDate(date: string, label = "Payment date"): void {
+  assertIsoDate(date, label);
+  if (!date) throw new DomainError("invalid", `${label} is required.`);
+  if (date > addDaysIso(new Date().toISOString().slice(0, 10), 1)) {
+    throw new DomainError("invalid", `${label} can't be in the future. Record payments once the money has left your account.`);
+  }
 }
 
 async function lockPayment(tx: DbOrTx, actor: Actor, id: string) {
@@ -85,12 +95,7 @@ export async function recordPayment(actor: Actor, input: RecordPaymentInput): Pr
   assertCan(actor, "payment:write");
   const currency = assertCurrency(input.currency);
   const amount = amountOrThrow(input.amount, currency);
-  assertIsoDate(input.paymentDate, "Payment date");
-  if (!input.paymentDate) throw new DomainError("invalid", "Payment date is required.");
-  // A payment is money that has already moved. Allow one day of slack for timezones; anything later is a forecast.
-  if (input.paymentDate > addDaysIso(new Date().toISOString().slice(0, 10), 1)) {
-    throw new DomainError("invalid", "Payment date can't be in the future. Record payments once the money has left your account.");
-  }
+  assertPaymentDate(input.paymentDate);
   if (!PAYMENT_METHODS.includes(input.method)) throw new DomainError("invalid", "Choose a payment method.");
   const key = clean(input.idempotencyKey, 120);
 
@@ -101,7 +106,7 @@ export async function recordPayment(actor: Actor, input: RecordPaymentInput): Pr
   }
   try {
     return await db.transaction(async (tx) => {
-      const [v] = await tx.select({ id: vendors.id }).from(vendors).where(and(eq(vendors.id, input.vendorId), eq(vendors.organizationId, actor.organizationId)));
+      const [v] = await tx.select({ id: vendors.id, name: vendors.name }).from(vendors).where(and(eq(vendors.id, input.vendorId), eq(vendors.organizationId, actor.organizationId)));
       if (!v) throw new DomainError("invalid", "Vendor not found.");
       const [p] = await tx.insert(payments).values({
         organizationId: actor.organizationId, vendorId: input.vendorId, paymentDate: input.paymentDate, currencyCode: currency,
@@ -110,6 +115,10 @@ export async function recordPayment(actor: Actor, input: RecordPaymentInput): Pr
       }).returning();
       const allocs = await applyAllocations(tx, actor, p!, input.allocations ?? []);
       await writeAudit(tx, auditActor(actor), { action: "payment.record", resourceType: "payment", resourceId: p!.id, after: { ...p, allocations: allocs } });
+      await openApproval(tx, {
+        organizationId: actor.organizationId, type: "payment_verification", resourceId: p!.id, title: `Payment to ${v.name}`,
+        amount: p!.amount, currencyCode: currency, requestedBy: actor.userId,
+      });
       return { id: p!.id, existing: false };
     });
   } catch (e) {
@@ -120,6 +129,52 @@ export async function recordPayment(actor: Actor, input: RecordPaymentInput): Pr
     }
     throw e;
   }
+}
+
+/* ───────────────── Invoices that were already paid ───────────────── */
+
+export type PaidDetails = { on: string; method: PaymentMethod; account?: string | null };
+
+export function checkPaidDetails(p: PaidDetails): { paidOn: string; paidMethod: PaymentMethod; paidAccount: string | null } {
+  assertPaymentDate(p.on, "Paid on");
+  if (!PAYMENT_METHODS.includes(p.method)) throw new DomainError("invalid", "Choose how the invoice was paid.");
+  return { paidOn: p.on, paidMethod: p.method, paidAccount: clean(p.account, 80) };
+}
+
+/**
+ * Records the payment behind an invoice that was already paid when it was entered: verified at once, for
+ * whatever is still owed. Only under the organization's "invoices arrive paid" rule (callers check it), which
+ * replaces the separate verification step. The caller holds the invoice row lock. Null = nothing was owed.
+ */
+export async function settleInvoiceTx(tx: DbOrTx, actor: Actor, invoiceId: string, details: PaidDetails): Promise<string | null> {
+  assertCan(actor, "payment:verify");
+  const d = checkPaidDetails(details);
+  const l = (await invoiceLedgers(tx, [invoiceId])).get(invoiceId)!;
+  if (l.allocatable.lte(0)) return null;
+  const amount = fixed(l.allocatable, l.currency);
+  const [p] = await tx.insert(payments).values({
+    organizationId: actor.organizationId, vendorId: l.vendorId, paymentDate: d.paidOn, currencyCode: l.currency, amount, method: d.paidMethod,
+    accountNickname: d.paidAccount, status: "verified", verifiedBy: actor.userId, verifiedAt: new Date(),
+    verificationNote: "Recorded with the invoice, which was already paid.", settlesInvoiceId: invoiceId, createdBy: actor.userId,
+  }).returning();
+  const allocations = await applyAllocations(tx, actor, p!, [{ invoiceId, amount }]);
+  await recomputeInvoiceStatuses(tx, [invoiceId]);
+  await writeAudit(tx, auditActor(actor), { action: "payment.record", resourceType: "payment", resourceId: p!.id, after: { ...p, allocations, basis: "invoice_arrived_paid" } });
+  return p!.id;
+}
+
+/** Undoes settleInvoiceTx when its invoice is voided. A payment that now also covers other invoices is left alone. */
+export async function reverseSettlementTx(tx: DbOrTx, actor: Actor, invoiceId: string, reason: string): Promise<void> {
+  const [p] = await tx.select().from(payments)
+    .where(and(eq(payments.organizationId, actor.organizationId), eq(payments.settlesInvoiceId, invoiceId), eq(payments.status, "verified"))).for("update");
+  if (!p) return;
+  const [elsewhere] = await tx.select({ id: paymentAllocations.id }).from(paymentAllocations)
+    .where(and(eq(paymentAllocations.paymentId, p.id), isNull(paymentAllocations.reversedAt), ne(paymentAllocations.invoiceId, invoiceId))).limit(1);
+  if (elsewhere) return;
+  if (!hasPermission(actor.role, "payment:reverse")) {
+    throw new DomainError("forbidden", "This invoice is paid, and voiding it also reverses the payment. Ask a finance admin or owner.");
+  }
+  await reversePaymentTx(tx, actor, p, reason);
 }
 
 /** Adds allocations to a pending or verified payment. */
@@ -139,7 +194,7 @@ export async function allocatePayment(actor: Actor, paymentId: string, allocs: A
  * Segregation of duties: the person who recorded a payment can't verify it — unless they are the
  * only active member allowed to verify (small teams), which is recorded in the audit log.
  */
-async function canSelfVerify(tx: DbOrTx, organizationId: string, userId: string): Promise<boolean> {
+export async function canSelfVerify(tx: DbOrTx, organizationId: string, userId: string): Promise<boolean> {
   const verifierRoles = ROLES.filter((r) => hasPermission(r, "payment:verify"));
   const rows = await tx.select({ userId: memberships.userId }).from(memberships)
     .where(and(eq(memberships.organizationId, organizationId), eq(memberships.status, "active"), inArray(memberships.role, verifierRoles), ne(memberships.userId, userId)));
@@ -168,6 +223,7 @@ export async function verifyPayment(actor: Actor, paymentId: string, noteRaw?: s
       action: "payment.verify", resourceType: "payment", resourceId: paymentId,
       before: { status: "pending" }, after: { status: "verified", note, selfVerified },
     });
+    await resolveApproval(tx, { organizationId: actor.organizationId, type: "payment_verification", resourceId: paymentId, status: "approved", by: actor.userId, note, href: `/payments/${paymentId}` });
   });
 }
 
@@ -189,7 +245,18 @@ export async function markPaymentFailed(actor: Actor, paymentId: string, reasonR
     await tx.update(payments).set({ status: "failed", reversalReason: reason, updatedAt: new Date() }).where(eq(payments.id, paymentId));
     const released = await reverseAllAllocations(tx, actor, paymentId, `Payment failed: ${reason}`);
     await writeAudit(tx, auditActor(actor), { action: "payment.fail", resourceType: "payment", resourceId: paymentId, before: { status: "pending" }, after: { status: "failed", reason, released } });
+    await resolveApproval(tx, { organizationId: actor.organizationId, type: "payment_verification", resourceId: paymentId, status: "rejected", by: actor.userId, note: reason, href: `/payments/${paymentId}` });
   });
+}
+
+async function reversePaymentTx(tx: DbOrTx, actor: Actor, p: typeof payments.$inferSelect, reason: string): Promise<void> {
+  const [r] = await tx.select({ n: sql<number>`COUNT(*)`.mapWith(Number) }).from(refunds)
+    .where(and(eq(refunds.paymentId, p.id), ne(refunds.status, "void")));
+  if ((r?.n ?? 0) > 0) throw new DomainError("conflict", "This payment has refunds recorded. Void them before reversing the payment.");
+  await tx.update(payments).set({ status: "reversed", reversedBy: actor.userId, reversedAt: new Date(), reversalReason: reason, updatedAt: new Date() })
+    .where(eq(payments.id, p.id));
+  const released = await reverseAllAllocations(tx, actor, p.id, `Payment reversed: ${reason}`);
+  await writeAudit(tx, auditActor(actor), { action: "payment.reverse", resourceType: "payment", resourceId: p.id, before: { status: "verified" }, after: { status: "reversed", reason, released } });
 }
 
 /** Reverses a verified payment (bounce, chargeback, error). Invoice balances re-open. */
@@ -200,13 +267,7 @@ export async function reversePayment(actor: Actor, paymentId: string, reasonRaw:
   await db.transaction(async (tx) => {
     const p = await lockPayment(tx, actor, paymentId);
     if (p.status !== "verified") throw new DomainError("conflict", "Only verified payments can be reversed.");
-    const [r] = await tx.select({ n: sql<number>`COUNT(*)`.mapWith(Number) }).from(refunds)
-      .where(and(eq(refunds.paymentId, paymentId), ne(refunds.status, "void")));
-    if ((r?.n ?? 0) > 0) throw new DomainError("conflict", "This payment has refunds recorded. Void them before reversing the payment.");
-    await tx.update(payments).set({ status: "reversed", reversedBy: actor.userId, reversedAt: new Date(), reversalReason: reason, updatedAt: new Date() })
-      .where(eq(payments.id, paymentId));
-    const released = await reverseAllAllocations(tx, actor, paymentId, `Payment reversed: ${reason}`);
-    await writeAudit(tx, auditActor(actor), { action: "payment.reverse", resourceType: "payment", resourceId: paymentId, before: { status: "verified" }, after: { status: "reversed", reason, released } });
+    await reversePaymentTx(tx, actor, p, reason);
   });
 }
 

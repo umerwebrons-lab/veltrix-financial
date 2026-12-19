@@ -2,16 +2,17 @@
 // and route handler must call authorize() (src/lib/auth/guard.ts).
 
 export const ROLES = [
-  "owner", "finance_admin", "finance_operator", "approver", "department_manager", "auditor", "viewer",
+  "owner", "finance_admin", "finance_operator", "approver", "supervisor", "department_manager", "auditor", "viewer",
 ] as const;
 export type UserRole = (typeof ROLES)[number];
 
 export const ROLE_LABELS: Record<UserRole, string> = {
-  owner: "Owner",
-  finance_admin: "Finance Admin",
-  finance_operator: "Finance Operator",
+  owner: "Super admin",
+  finance_admin: "Admin",
+  finance_operator: "Finance operator",
   approver: "Approver",
-  department_manager: "Department Manager",
+  supervisor: "Supervisor",
+  department_manager: "Department manager",
   auditor: "Auditor",
   viewer: "Viewer",
 };
@@ -51,6 +52,10 @@ const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     "payment:write", "report:export", "settings:read", "ai:read",
   ],
   approver: [...READ_ALL, "invoice:approve", "payment:verify", "renewal:decide", "approval:act", "report:export"],
+  // Oversees the work: keeps subscriptions and domains up to date and signs things off, but doesn't enter invoices or payments.
+  supervisor: [
+    ...READ_ALL, "subscription:write", "document:upload", "invoice:approve", "payment:verify", "renewal:decide", "approval:act", "report:export", "audit:read",
+  ],
   department_manager: [...READ_ALL, "renewal:decide", "document:upload"],
   auditor: [...READ_ALL, "report:export", "audit:read", "ai:read", "settings:read"],
   viewer: ["dashboard:read", "vendor:read", "subscription:read", "renewal:read"],

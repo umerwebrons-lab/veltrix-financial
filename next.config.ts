@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   // Native/worker packages must load from node_modules, not from the bundle.
-  serverExternalPackages: ["@electric-sql/pglite", "pg-boss", "unpdf", "tesseract.js", "@napi-rs/canvas", "@tesseract.js-data/eng"],
+  serverExternalPackages: ["@electric-sql/pglite", "pg-boss", "nodemailer", "unpdf", "tesseract.js", "@napi-rs/canvas", "@tesseract.js-data/eng"],
   // Loaded dynamically at runtime (OCR worker, WASM core, language data), so file tracing can't see them.
   outputFileTracingIncludes: {
     "/**": [

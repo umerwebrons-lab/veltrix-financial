@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { invoices, invoiceLines, vendors, subscriptions, categories, paymentAllocations, payments, creditNotes, users } from "@/db/schema";
 import { invoiceBalanceSql, payableInvoiceSql } from "@/server/finance/balances";
 
-export const INVOICE_FILTERS = ["unpaid", "overdue", "draft", "paid", "disputed", "void", "all"] as const;
+export const INVOICE_FILTERS = ["all", "unpaid", "overdue", "draft", "paid", "disputed", "void"] as const;
 export type InvoiceFilter = (typeof INVOICE_FILTERS)[number];
 
 export async function listInvoices(org: string, today: string, opts: { filter?: InvoiceFilter; q?: string; vendorId?: string } = {}) {
@@ -50,6 +50,7 @@ export async function getInvoiceDetail(org: string, id: string) {
     db.select({
       id: paymentAllocations.id, amount: paymentAllocations.amount, reversedAt: paymentAllocations.reversedAt, reversalReason: paymentAllocations.reversalReason,
       paymentId: payments.id, paymentDate: payments.paymentDate, paymentStatus: payments.status, reference: payments.reference, method: payments.method,
+      account: payments.accountNickname, settlesInvoiceId: payments.settlesInvoiceId,
     }).from(paymentAllocations).innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
       .where(and(eq(paymentAllocations.invoiceId, id), eq(paymentAllocations.organizationId, org))).orderBy(desc(payments.paymentDate)),
     db.select().from(creditNotes).where(and(eq(creditNotes.invoiceId, id), eq(creditNotes.organizationId, org))).orderBy(desc(creditNotes.issueDate)),

@@ -18,6 +18,11 @@ export const invoiceStatusEnum = pgEnum("invoice_status", [
   "draft", "open", "partially_paid", "paid", "void", "disputed",
 ]);
 
+/** `card` = paid by card, when the invoice doesn't say whether it was credit or debit. */
+export const paymentMethodEnum = pgEnum("payment_method", [
+  "bank_transfer", "credit_card", "debit_card", "ach", "wire", "check", "direct_debit", "other", "card",
+]);
+
 export const invoiceSourceEnum = pgEnum("invoice_source", ["manual", "document"]);
 
 export const invoices = pgTable("invoices", {
@@ -41,6 +46,10 @@ export const invoices = pgTable("invoices", {
   status: invoiceStatusEnum("status").notNull().default("draft"),
   source: invoiceSourceEnum("source").notNull().default("manual"),
   documentId: uuid("document_id"),
+  /** Already paid when it was entered: how and when. Approval turns this into a real payment; the balance never reads it. */
+  paidOn: date("paid_on"),
+  paidMethod: paymentMethodEnum("paid_method"),
+  paidAccount: text("paid_account"),
   approvedBy: uuid("approved_by").references(() => users.id),
   approvedAt: ts("approved_at"),
   voidedBy: uuid("voided_by").references(() => users.id),
@@ -59,6 +68,7 @@ export const invoices = pgTable("invoices", {
   index("invoices_subscription_idx").on(t.subscriptionId),
   index("invoices_vendor_idx").on(t.vendorId),
   check("invoices_total_ck", sql`${t.totalAmount} >= 0`),
+  check("invoices_paid_ck", sql`(${t.paidOn} IS NULL) = (${t.paidMethod} IS NULL)`),
 ]);
 
 export const invoiceLines = pgTable("invoice_lines", {

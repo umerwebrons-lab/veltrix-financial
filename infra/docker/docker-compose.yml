@@ -1,78 +1,109 @@
+# Production stack. Only Caddy is reachable from outside; PostgreSQL has no published port and sits on a network without internet access.
+# Setup, updates, backups and restore: docs/DEPLOYMENT.md
+name: veltrix
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: postgresql://veltrix:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/veltrix
+  APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?set APP_ENCRYPTION_KEY}
+  APP_URL: https://${APP_DOMAIN:?set APP_DOMAIN}
+  STORAGE_DIR: /data/uploads
+  SMTP_URL: ${SMTP_URL:-}
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  AI_PROVIDER: cloudflare
+  CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+  CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+  CLAMAV_HOST: ${CLAMAV_HOST:-}
+
+x-hardened: &hardened
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+x-worker-image: &worker-image
+  image: veltrix-worker
+  build: { context: ../.., dockerfile: infra/docker/Dockerfile.worker }
+
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-veltrix}
-      POSTGRES_USER: ${POSTGRES_USER:-veltrix}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-veltrix}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      POSTGRES_DB: veltrix
+      POSTGRES_USER: veltrix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [internal]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U veltrix -d veltrix"], interval: 10s, timeout: 5s, retries: 5 }
+
+  # Runs once per deployment. Web and worker wait for it, so the code never meets an older schema.
+  migrate:
+    <<: *worker-image
+    command: ["node", "--import", "tsx", "scripts/migrate.ts"]
+    environment: *app-env
+    networks: [internal]
+    depends_on: { db: { condition: service_healthy } }
 
   web:
-    build:
-      context: ../..
-      dockerfile: infra/docker/Dockerfile.web
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-veltrix}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-veltrix}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?required}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
-      S3_ENDPOINT: ${S3_ENDPOINT}
-      S3_BUCKET: ${S3_BUCKET}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY}
-      S3_REGION: ${S3_REGION:-us-east-1}
-      AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT: ${AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT}
-      AZURE_DOCUMENT_INTELLIGENCE_KEY: ${AZURE_DOCUMENT_INTELLIGENCE_KEY}
-      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:?required}
-      NODE_ENV: production
-    depends_on:
-      db:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:3000/api/health || exit 1"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-    expose:
-      - "3000"
+    <<: *hardened
+    image: veltrix-web
+    build: { context: ../.., dockerfile: infra/docker/Dockerfile.web }
+    environment: *app-env
+    volumes: [uploads:/data/uploads]
+    networks: [internal, outside]
+    expose: ["3000"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    healthcheck: { test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"], interval: 30s, timeout: 10s, retries: 3, start_period: 40s }
 
   worker:
-    build:
-      context: ../..
-      dockerfile: infra/docker/Dockerfile.worker
-    restart: unless-stopped
-    environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-veltrix}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-veltrix}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?required}
-      NODE_ENV: production
-    depends_on:
-      db:
-        condition: service_healthy
+    <<: [*worker-image, *hardened]
+    environment: *app-env
+    volumes: [uploads:/data/uploads]
+    networks: [internal, outside]
+    stop_grace_period: 40s
+    depends_on: { migrate: { condition: service_completed_successfully } }
 
   proxy:
     image: caddy:2-alpine
     restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    volumes:
-      - ../proxy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      web:
-        condition: service_healthy
+    environment: { APP_DOMAIN: "${APP_DOMAIN}", CADDY_EMAIL: "${CADDY_EMAIL:?set CADDY_EMAIL}" }
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: [../proxy/Caddyfile:/etc/caddy/Caddyfile:ro, caddy_data:/data, caddy_config:/config]
+    networks: [outside]
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+    depends_on: { web: { condition: service_healthy } }
+
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [clamav]
+    restart: unless-stopped
+    volumes: [clamav:/var/lib/clamav]
+    networks: [internal, outside]
+
+  # Not a running service. From cron: docker compose run --rm backup
+  backup:
+    image: postgres:17-alpine
+    profiles: [tools]
+    entrypoint: ["sh", "/scripts/backup.sh"]
+    environment:
+      PGHOST: db
+      PGDATABASE: veltrix
+      PGUSER: veltrix
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+    volumes: [../backup:/scripts:ro, ../../backups:/backups, uploads:/data/uploads]
+    networks: [internal]
+    depends_on: { db: { condition: service_healthy } }
+
+networks:
+  internal: { internal: true }
+  outside: {}
 
 volumes:
   pgdata:
+  uploads:
   caddy_data:
   caddy_config:
+  clamav:

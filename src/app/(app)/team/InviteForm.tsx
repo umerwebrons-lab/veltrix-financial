@@ -12,7 +12,7 @@ export function InviteForm({ action, roles }: { action: (s: ActionState, f: Form
     <ActionForm action={action} submitLabel="Create invitation" resetOnSuccess
       extra={(s) => typeof s?.data?.inviteUrl === "string" ? (
         <div className="rounded-[var(--radius-control)] border border-success/30 bg-success-soft p-3">
-          <p className="text-[13px] font-medium text-success-ink">Send this link to them. It works once and expires in 7 days.</p>
+          <p className="text-[13px] font-medium text-success-ink">{s.data.emailed ? "E-mailed. If it doesn't arrive, send them this link yourself." : "Send this link to them."} It works once and expires in 7 days.</p>
           <div className="mt-2 flex gap-2">
             <Input readOnly value={s.data.inviteUrl} className="font-mono text-[12px]" onFocus={(e) => e.currentTarget.select()} aria-label="Invitation link" />
             <Button type="button" variant="secondary" onClick={async () => { await navigator.clipboard.writeText(String(s.data?.inviteUrl)); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>

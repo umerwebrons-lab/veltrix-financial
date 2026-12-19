@@ -1,7 +1,7 @@
 import { pgTable, uuid, text, pgEnum, date, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { organizations, users } from "./auth";
-import { invoices } from "./invoices";
+import { invoices, paymentMethodEnum } from "./invoices";
 import { vendors } from "./vendors";
 import { id, ts, createdAt, updatedAt, money, currency } from "./_columns";
 
@@ -12,10 +12,6 @@ import { id, ts, createdAt, updatedAt, money, currency } from "./_columns";
  * reversed — verified then reversed (chargeback/bounce); all allocations are reversed.
  */
 export const paymentStatusEnum = pgEnum("payment_status", ["pending", "verified", "failed", "reversed"]);
-
-export const paymentMethodEnum = pgEnum("payment_method", [
-  "bank_transfer", "credit_card", "debit_card", "ach", "wire", "check", "direct_debit", "other",
-]);
 
 export const payments = pgTable("payments", {
   id: id(),
@@ -30,6 +26,8 @@ export const payments = pgTable("payments", {
   status: paymentStatusEnum("status").notNull().default("pending"),
   /** Client-supplied key; a repeated submission returns the original payment instead of posting twice. */
   idempotencyKey: text("idempotency_key"),
+  /** Set when the payment was recorded together with an invoice that was already paid. Voiding that invoice reverses it. */
+  settlesInvoiceId: uuid("settles_invoice_id").references(() => invoices.id),
   verifiedBy: uuid("verified_by").references(() => users.id),
   verifiedAt: ts("verified_at"),
   verificationNote: text("verification_note"),
@@ -42,6 +40,7 @@ export const payments = pgTable("payments", {
   updatedAt: updatedAt(),
 }, (t) => [
   uniqueIndex("payments_idempotency_uq").on(t.organizationId, t.idempotencyKey).where(sql`idempotency_key IS NOT NULL`),
+  uniqueIndex("payments_settles_invoice_uq").on(t.settlesInvoiceId).where(sql`status = 'verified'`),
   index("payments_org_status_date_idx").on(t.organizationId, t.status, t.paymentDate),
   index("payments_vendor_idx").on(t.vendorId),
   check("payments_amount_ck", sql`${t.amount} > 0`),

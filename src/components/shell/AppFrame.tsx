@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
-import { Menu, X, LogOut, Bell } from "lucide-react";
+import { Menu, X, LogOut, Bell, UserRound } from "lucide-react";
 import Link from "next/link";
+import { LogoMark } from "@/components/ui/primitives";
 import { Sidebar } from "./Sidebar";
 import type { NavGroup } from "./nav";
 
@@ -38,6 +39,7 @@ export function AppFrame({ groups, orgName, user, unread, logout, children }: Pr
       <div className="flex min-w-0 flex-col">
         <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-canvas/85 px-4 backdrop-blur sm:px-6">
           <button className="rounded p-1.5 text-ink-2 hover:bg-wash lg:hidden" onClick={() => setOpen(true)} aria-label="Open navigation"><Menu size={20} /></button>
+          <Link href="/" className="rounded-[var(--radius-control)] lg:hidden" aria-label="Veltrix, dashboard"><LogoMark size={28} /></Link>
           <div className="flex-1" />
           <Link href="/notifications" className="relative rounded-[var(--radius-control)] p-2 text-ink-2 hover:bg-wash" aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}>
             <Bell size={18} />
@@ -53,8 +55,9 @@ export function AppFrame({ groups, orgName, user, unread, logout, children }: Pr
               </span>
             </button>
             {menu && (
-              <div role="menu" className="absolute right-0 mt-1.5 w-60 rounded-[var(--radius-panel)] border border-line bg-surface p-1.5 shadow-[var(--shadow-pop)]">
+              <div role="menu" className="pop absolute right-0 mt-1.5 w-60 origin-top-right rounded-[var(--radius-panel)] border border-line bg-surface p-1.5 shadow-[var(--shadow-pop)]">
                 <p className="truncate px-2.5 py-2 text-[12.5px] text-muted">{user.email}</p>
+                <Link role="menuitem" href="/account" onClick={() => setMenu(false)} className="flex items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-2 text-[13.5px] text-ink-2 hover:bg-wash"><UserRound size={15} /> Your account</Link>
                 <form action={logout}>
                   <button role="menuitem" className="flex w-full items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-2 text-[13.5px] text-ink-2 hover:bg-wash">
                     <LogOut size={15} /> Sign out

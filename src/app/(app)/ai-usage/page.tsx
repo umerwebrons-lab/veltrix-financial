@@ -30,7 +30,7 @@ export default async function AiUsagePage() {
   return (
     <>
       <PageHeader title="AI usage" description="Most invoices are read on this server without AI. AI only helps when something is missing or unclear, and only within a free daily allowance." />
-      <div className="grid items-start gap-6 xl:grid-cols-[1fr_340px]">
+      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-6">
           <Panel>
             <PanelHeader title="How documents were read" description="Last 30 days, by the last step each reading needed." />
@@ -112,7 +112,7 @@ export default async function AiUsagePage() {
                   <Input id="dailyNeuronLimit" name="dailyNeuronLimit" type="number" min={0} max={MAX_DAILY_NEURONS} step={1} required defaultValue={limit} className="num" />
                 </Field>
               </ActionForm>
-            ) : <p className="mt-2 text-[13.5px] text-muted">AI is {u.settings.enabled ? "on" : "off"}. Only the owner can change this.</p>}
+            ) : <p className="mt-2 text-[13.5px] text-muted">AI is {u.settings.enabled ? "on" : "off"}. Only a super admin can change this.</p>}
           </Panel>
         </aside>
       </div>

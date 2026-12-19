@@ -10,7 +10,7 @@ import { normalizeVendorName } from "@/server/domain/vendors";
 import { isKnownCurrency } from "@/server/domain/common";
 import { toDecimal } from "@/lib/money";
 
-export const PIPELINE_VERSION = "2026.12-1";
+export const PIPELINE_VERSION = "2026.12-2";
 /** A field at or above this confidence is pre-filled without a warning. Everything is still confirmed by a person. */
 export const CONFIDENT = 0.85;
 
@@ -83,9 +83,12 @@ export function emptyExtraction(): Extraction {
 
 // ─── Text helpers ────────────────────────────────────────────────────────────
 
-const lines = (text: string) => text.replace(/\r/g, "").split("\n")
+/** Stands for a character the PDF prints but doesn't identify (read.ts maps NUL to it). It may be a minus sign. */
+export const UNREADABLE = "\uFFFD";
+
+const lines = (text: string) => pairLabelBlocks(joinWrappedDates(text.replace(/\r/g, "").split("\n")
   .map((l) => l.replace(/[\t \f]+/g, " ").replace(/\s{2,}/g, " ").trim())
-  .filter(Boolean);
+  .filter(Boolean)));
 
 /** Same word normalization as vendor names, without stripping legal suffixes. */
 export const normalizeWords = (s: string) =>
@@ -107,6 +110,57 @@ function isoOf(y: number, m: number, d: number): string | null {
   const iso = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
   const dt = new Date(`${iso}T00:00:00Z`);
   return !Number.isNaN(dt.getTime()) && dt.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+/** "… – Nov 25," + "2026 $18.00" → one line, so a date wrapped in a narrow column is still a date. */
+function joinWrappedDates(ls: string[]): string[] {
+  const endsMidDate = new RegExp(`\\b${MONTH_RE}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?$`, "i");
+  const out: string[] = [];
+  for (const l of ls) {
+    const prev = out[out.length - 1];
+    if (prev && endsMidDate.test(prev) && /^\d{4}\b/.test(l)) out[out.length - 1] = `${prev} ${l}`;
+    else out.push(l);
+  }
+  return out;
+}
+
+const LABEL_ONLY_RE = /^[A-Za-z][A-Za-z0-9 #./&'()-]{1,40}:$/;
+/** Values under these labels can span several lines, so positions after them are unknown. */
+const MULTILINE_LABEL_RE = /\b(address|information|details|bill(?:ed)? to|sold to|ship to|customer|notes?|description|name)\b/i;
+
+/** Does a value look like what its label asks for? null = the label doesn't say. */
+function valueFitsLabel(label: string, value: string): boolean | null {
+  if (/\bdate\b/i.test(label)) { const d = findDates(value); return d.length === 1 && d[0]!.index === 0 && d[0]!.end === value.length; }
+  if (/^currency:$/i.test(label)) return isKnownCurrency(value);
+  if (/^(?:tax )?invoice\s*(?:no\.?|number|#|id)\s*:$/i.test(label)) return /^[A-Z0-9][A-Z0-9\-_/.]*$/i.test(value) && /\d/.test(value) && !findDates(value).length;
+  if (/\b(total|amount|subtotal)\b/i.test(label)) return findMoney(value).length === 1;
+  return null;
+}
+
+/**
+ * Two-column headers often come out of a PDF as all the labels, then all the values:
+ *   Invoice Date: / Invoice #: / Due Date: / 3 Nov 2026 / NW-42 / 3 Dec 2026
+ * Pairs them by position, but only if every checkable value fits its label. One blank value would
+ * shift all the others, so a single misfit leaves the block untouched.
+ */
+function pairLabelBlocks(ls: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < ls.length;) {
+    let n = 0;
+    while (i + n < ls.length && LABEL_ONLY_RE.test(ls[i + n]!)) n++;
+    const labels = ls.slice(i, i + n);
+    const stop = labels.findIndex((l) => MULTILINE_LABEL_RE.test(l));
+    const k = stop < 0 ? n : stop;
+    const values = ls.slice(i + n, i + n + k);
+    const fits = labels.slice(0, k).map((l, j) => (values[j] == null || LABEL_ONLY_RE.test(values[j]!) ? false : valueFitsLabel(l, values[j]!)));
+    if (n >= 3 && k >= 2 && !fits.includes(false) && fits.filter(Boolean).length >= 2) {
+      for (let j = 0; j < k; j++) out.push(`${labels[j]} ${values[j]}`);
+      out.push(...labels.slice(k));
+      i += n + k;
+    } else if (n) { out.push(...labels); i += n; }
+    else { out.push(ls[i]!); i++; }
+  }
+  return out;
 }
 
 export type FoundDate = { index: number; end: number; raw: string; iso: string | null; alternatives: string[] };
@@ -153,9 +207,9 @@ const SYMBOLS: Record<string, string | null> = {
 };
 const DOLLAR_CURRENCIES = new Set(["USD", "CAD", "AUD", "NZD", "SGD", "HKD", "MXN"]);
 
-export type MoneyToken = { amount: string; currency: string | null; symbol: string | null; index: number; hasDecimals: boolean };
+export type MoneyToken = { amount: string; currency: string | null; symbol: string | null; index: number; hasDecimals: boolean; /** An unreadable character sits where a minus sign would be. */ signUnknown: boolean };
 
-const MONEY_RE = /(?:\b([A-Z]{3})\s?)?((?<![A-Za-z0-9])[-(](?=[A-Z]{0,3}[$€£¥₹₩₺₪₦₱฿]))?(US\$|AU?\$|CA?\$|NZ\$|S\$|HK\$|R\$|[$€£¥₹₩₺₪₦₱฿])?\s?(-|\()?(\d{1,3}(?:[,.'  ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?![\d%])(?!\s?%)\)?(?:\s?([A-Z]{3})\b)?/g;
+const MONEY_RE = /(?:\b([A-Z]{3})\s?)?((?<![A-Za-z0-9])[-(\uFFFD]\s?(?=[A-Z]{0,3}[$€£¥₹₩₺₪₦₱฿]))?(US\$|AU?\$|CA?\$|NZ\$|S\$|HK\$|R\$|[$€£¥₹₩₺₪₦₱฿])?\s?(-|\(|\uFFFD)?(\d{1,3}(?:[,.'  ]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?![\d%])(?!\s?%)\)?(?:\s?([A-Z]{3})\b)?/g;
 
 /** "1,250.00" / "1.250,00" / "1'250.50" / "1250" → canonical decimal string. */
 export function parseNumber(raw: string): string | null {
@@ -182,11 +236,13 @@ export function findMoney(line: string): MoneyToken[] {
     const pre = m[1] && isKnownCurrency(m[1]) ? m[1] : null;
     const post = m[6] && isKnownCurrency(m[6]) ? m[6] : null;
     const symbol = m[3] ?? null;
-    const negative = !!m[2] || m[4] === "-" || m[4] === "(";
+    const signs = `${m[2] ?? ""}${m[4] ?? ""}`;
+    const negative = /[-(]/.test(signs);
     out.push({
       amount: negative ? `-${amount}` : amount,
       currency: pre ?? post ?? (symbol ? SYMBOLS[symbol] ?? null : null),
       symbol, index: idx, hasDecimals: /[.,]\d{1,2}$/.test(m[5]!),
+      signUnknown: !negative && signs.includes(UNREADABLE),
     });
   }
   return out;
@@ -211,13 +267,31 @@ function labeledAmount(ls: string[], i: number, labelEnd: number): MoneyToken | 
 
 const GRAND_RE = /\b(grand total|invoice total|total amount(?! due)|total\s*\(?\s*incl(?:uding|\.)?\s*(?:tax|vat|gst)\)?|total due|total payable|total)\b/i;
 const NOT_GRAND_RE = /\b(sub-?\s?total|total\s*\(?\s*(?:excl|excluding|before|net|ex\.?)\b|total\s+(?:tax|vat|gst|discount|qty|quantity|hours|items))/i;
+const TOTAL_TAX_RE = /\btotal\s+(?:of\s+)?(?:all\s+)?(?:sales\s+)?(?:tax(?:es)?|vat|gst)\b(?!\s*(?:incl|id\b|no\b|number|reg))/i;
+const BALANCE_RE = /\b(?:(?:invoice|remaining|outstanding|current) balance|balance(?: due)?|amount due)\b/i;
 const DUE_RE = /\b(amount due|balance due|amount payable|please pay|balance owing)\b/i;
 const SUBTOTAL_RE = /\b(sub-?\s?total|net amount|net total|total\s*\(?\s*(?:excl(?:uding|\.)?|before|net of|ex\.?)\s*(?:tax|vat|gst)\)?|amount before tax)\b/i;
-const TAX_RE = /\b(total tax|total vat|vat|gst|hst|pst|sales tax|tax)\b(?!\s*(?:id|no\b|number|reg|registration|#|code|exempt|invoice))/i;
+const TAX_RE = /\b(vat|gst|hst|pst|sales tax|tax)\b(?!\s*(?:id|no\b|number|reg|registration|#|code|exempt|invoice))/i;
 const INVOICE_DATE_RE = /\b(invoice date|date of issue|issue date|issued on|date issued|billing date|invoice dated|tax point|date)\b/i;
 const DUE_DATE_RE = /\b(due date|payment due|due on|due by|pay by|date due(?!\s+date))\b/i;
 const PERIOD_RE = /\b(service period|billing period|subscription period|for the period|period)\b/i;
 const NUMBER_LABEL_RE = /\b(?:(?:tax\s+)?invoice|inv|bill|receipt|document)\s*(?:no\b\.?|number|num\b\.?|#|id\b|ref(?:erence)?\b)\s*[:#.]?\s*|\binvoice\s*[:#]\s*/gi;
+
+const PAID_LINE_RE = /\b(?:paid|payment)\b/i;
+/** Lines that mention paying without saying it happened. */
+const NOT_PAID_RE = /\b(?:due|terms?|unpaid|not (?:yet )?(?:been )?paid|to be paid|will be|next|upcoming|scheduled|instructions?|period)\b/i;
+const CARD_RE = /\b(visa|master\s?card|american express|amex|discover|maestro|jcb|unionpay|diners(?: club)?)\b[^\n\d]{0,30}(\d{4})(?![\s-]?\d)/i;
+
+/**
+ * When and with which card the document says it was paid. Null when it isn't printed, can't be read one way
+ * only, or several payments are listed. This is what the document claims: a person confirms it.
+ */
+export function readPayment(text: string): { on: string | null; card: string | null } {
+  const dates = lines(text).filter((l) => PAID_LINE_RE.test(l) && !NOT_PAID_RE.test(l)).flatMap(findDates);
+  const distinct = new Set(dates.map((d) => d.iso));
+  const card = CARD_RE.exec(text);
+  return { on: distinct.size === 1 ? dates[0]!.iso : null, card: card ? `${card[1]!.replace(/\s+/g, " ")} ${card[2]}` : null };
+}
 
 function textFlags(ls: string[], text: string): Flag[] {
   const flags: Flag[] = [];
@@ -370,7 +444,7 @@ export function parseInvoiceText(text: string, opts: ParseOptions): Extraction {
     const ds = findDates(l);
     for (let k = 0; k + 1 < ds.length; k++) {
       const between = l.slice(ds[k]!.end, ds[k + 1]!.index);
-      if (/^\s*(?:-|–|—|to|through|until|thru)\s*$/i.test(between) && ds[k]!.iso && ds[k + 1]!.iso && ds[k]!.iso! <= ds[k + 1]!.iso!) {
+      if (/^\s*(?:-|–|—|\uFFFD|to|through|until|thru)\s*$/i.test(between) && ds[k]!.iso && ds[k + 1]!.iso && ds[k]!.iso! <= ds[k + 1]!.iso!) {
         (PERIOD_RE.test(l) ? labeledRanges : ranges).push([ds[k]!.iso!, ds[k + 1]!.iso!]);
       }
     }
@@ -384,29 +458,42 @@ export function parseInvoiceText(text: string, opts: ParseOptions): Extraction {
   // Amounts ─ total (vs amount due), subtotal, tax; then a consistency check.
   const grand: MoneyToken[] = [], due: MoneyToken[] = [], subs: MoneyToken[] = [], taxes: MoneyToken[] = [];
   let totalTaxLabel: MoneyToken | null = null;
+  let settled = false;
+  const amountAfter = (i: number, m: RegExpExecArray) => {
+    const t = labeledAmount(ls, i, m.index + m[0].length);
+    if (!t?.signUnknown) return t;
+    note(`A character before ${t.amount} (“${m[0]}”) can't be read and may be a minus sign, so that amount was left out.`);
+    return null;
+  };
   ls.forEach((l, i) => {
     let m: RegExpExecArray | null;
+    if ((m = BALANCE_RE.exec(l))) {
+      const t = amountAfter(i, m);
+      if (t && toDecimal(t.amount).isZero()) settled = true;
+    }
+    if ((m = TOTAL_TAX_RE.exec(l))) {
+      const t = amountAfter(i, m);
+      if (t) totalTaxLabel = t;
+      return;
+    }
     if ((m = SUBTOTAL_RE.exec(l))) {
-      const t = labeledAmount(ls, i, m.index + m[0].length);
+      const t = amountAfter(i, m);
       if (t) subs.push(t);
       return;
     }
     if ((m = DUE_RE.exec(l))) {
-      const t = labeledAmount(ls, i, m.index + m[0].length);
+      const t = amountAfter(i, m);
       if (t) due.push(t);
       return;
     }
     if ((m = GRAND_RE.exec(l)) && !NOT_GRAND_RE.test(l)) {
-      const t = labeledAmount(ls, i, m.index + m[0].length);
+      const t = amountAfter(i, m);
       if (t) grand.push(t);
       return;
     }
-    if ((m = TAX_RE.exec(l)) && !/\b(total|amount due)\b(?!\s+(?:tax|vat|gst))/i.test(l.slice(0, m.index))) {
+    if ((m = TAX_RE.exec(l)) && !/\b(total|amount due)\b/i.test(l.slice(0, m.index))) {
       const t = labeledAmount(ls, i, m.index + m[0].length);
-      if (t && (t.hasDecimals || t.currency || t.symbol)) {
-        if (/^total\s/i.test(m[1]!)) totalTaxLabel = t;
-        else taxes.push(t);
-      }
+      if (t) taxes.push(t);
     }
   });
   const distinctAmounts = (ts: MoneyToken[]) => [...new Map(ts.map((t) => [toDecimal(t.amount).toString(), t])).values()];
@@ -423,12 +510,14 @@ export function parseInvoiceText(text: string, opts: ParseOptions): Extraction {
     note(`Amount due (${du[du.length - 1]!.amount}) differs from the invoice total (${ex.fields.totalAmount.value}); earlier payments or credits may apply.`);
   }
   if (totalToken && toDecimal(totalToken.amount).lt(0)) flag("credit_note");
+  if (settled && totalToken && toDecimal(totalToken.amount).gt(0)) flag("marked_paid");
 
   const s = distinctAmounts(subs);
   if (s.length === 1) set("subtotal", s[0]!.amount, 0.9);
   else if (s.length > 1) note(`Several subtotals are printed (${s.map((t) => t.amount).join(", ")}).`);
   const tt = totalTaxLabel as MoneyToken | null;
   if (tt) set("taxAmount", tt.amount, 0.92);
+  else if (taxes.some((t) => t.signUnknown)) note("Some tax lines have a character that can't be read and may be a minus sign, so the tax was left empty.");
   else if (taxes.length === 1) set("taxAmount", taxes[0]!.amount, 0.9);
   else if (taxes.length > 1) {
     const sum = taxes.reduce((acc, t) => acc.plus(toDecimal(t.amount)), toDecimal(0));

@@ -5,6 +5,7 @@ export * from "./subscriptions";
 export * from "./invoices";
 export * from "./payments";
 export * from "./renewals";
+export * from "./web-assets";
 export * from "./documents";
 export * from "./ai";
 export * from "./workflow";

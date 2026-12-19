@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requirePageSession } from "@/lib/auth/guard";
+import { requirePageSession, can } from "@/lib/auth/guard";
 import { listCurrencies, listReferenceOptions } from "@/server/queries/catalog";
 import { listVendorOptions } from "@/server/domain/vendors";
 import { listSubscriptionOptions } from "@/server/queries/subscriptions";
@@ -31,6 +31,7 @@ export default async function NewInvoicePage({ searchParams }: { searchParams: P
       <Panel className="max-w-5xl p-6">
         <InvoiceForm action={createInvoiceAction} submitLabel="Save draft" vendors={vendors} subscriptions={subscriptions}
           categories={refs.categories} currencies={currencies} today={todayInTz(s.timezone)} cancelHref="/invoices"
+          paidRule={s.invoicesArrivePaid ? { canConfirm: can(s, "invoice:approve") } : undefined}
           initial={{ vendorId, subscriptionId, currency: v?.defaultCurrency ?? s.baseCurrency, categoryId: v?.defaultCategoryId }} />
       </Panel>
     </>

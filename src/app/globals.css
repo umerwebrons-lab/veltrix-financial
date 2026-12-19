@@ -37,6 +37,8 @@
   --radius-control: 6px;
   --radius-panel: 10px;
 
+  --shadow-panel: 0 1px 2px rgb(15 23 42 / 0.04), 0 12px 28px -18px rgb(15 23 42 / 0.18);
+  --shadow-lift: 0 2px 4px rgb(15 23 42 / 0.05), 0 18px 34px -18px rgb(79 70 229 / 0.35);
   --shadow-pop: 0 1px 2px rgb(15 23 42 / 0.06), 0 8px 24px -6px rgb(15 23 42 / 0.14);
 }
 
@@ -66,6 +68,33 @@
   }
 }
 
+/* ── Motion ────────────────────────────────────────────────────────────────
+   One short entrance per page, growth for anything that shows an amount, feedback on press.
+   Nothing loops inside the app; only the sign-in scene moves by itself. */
+@keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+@keyframes rise { from { transform: scaleY(0); } }
+@keyframes grow-x { from { transform: scaleX(0); } }
+@keyframes reveal { from { clip-path: inset(-10px 100% -10px 0); } to { clip-path: inset(-10px -10px -10px 0); } }
+@keyframes ring-in { from { transform: rotateZ(-120deg) scale(0.8); } }
+@keyframes sway { from { transform: rotateX(-22deg) rotateY(-38deg); } to { transform: rotateX(-16deg) rotateY(-20deg); } }
+@keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@layer utilities {
+  .enter { animation: enter 320ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+  .pop { animation: pop 150ms ease-out backwards; }
+  .rise { transform-origin: bottom; animation: rise 760ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards; animation-delay: calc(var(--i, 0) * 32ms); }
+  .grow-x { transform-origin: left; animation: grow-x 640ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards; animation-delay: calc(var(--i, 0) * 40ms); }
+  .reveal { animation: reveal 900ms cubic-bezier(0.3, 0.7, 0.2, 1) backwards; }
+  .ring-in { animation: ring-in 700ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+  .sway { transform: rotateX(-18deg) rotateY(-28deg); animation: sway 9s ease-in-out infinite alternate; }
+  .solid-3d { transform-style: preserve-3d; }
+  /* The real amount stays in the page and keeps its width; the running count is drawn over it. */
+  .count-up { position: relative; white-space: nowrap; }
+  .count-up[data-shown] { -webkit-text-fill-color: transparent; }
+  .count-up[data-shown]::after { content: attr(data-shown); position: absolute; inset: 0; -webkit-text-fill-color: currentcolor; }
+}
+dialog[open] { animation: pop 180ms ease-out; }
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .sway { animation: none; }
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important; }
 }

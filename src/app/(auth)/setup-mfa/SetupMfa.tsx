@@ -2,6 +2,7 @@
 import { useActionState, useEffect, useState } from "react";
 import { Field, Input, FormError, ButtonLink } from "@/components/ui/primitives";
 import { confirmMfaAction, startMfaSetup } from "../actions";
+import { RememberDevice } from "../RememberDevice";
 import { SubmitButton } from "../SubmitButton";
 
 export function SetupMfa({ alreadyEnabled }: { alreadyEnabled: boolean }) {
@@ -52,6 +53,7 @@ export function SetupMfa({ alreadyEnabled }: { alreadyEnabled: boolean }) {
       <Field label="Verification code" htmlFor="code">
         <Input id="code" name="code" inputMode="numeric" autoComplete="one-time-code" required maxLength={6} className="font-mono text-[16px] tracking-[0.3em]" />
       </Field>
+      <RememberDevice />
       <SubmitButton pendingLabel="Turning on…">Turn on two-step verification</SubmitButton>
     </form>
   );

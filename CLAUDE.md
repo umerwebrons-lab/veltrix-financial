@@ -11,7 +11,8 @@ Next.js 16 App Router (`src/proxy.ts`, not middleware) · TypeScript strict · T
 ## Non-negotiable rules
 - **Money**: never JS numbers. Use `src/lib/money.ts` (Decimal, `moneyString`, `parseAmount`, `minorUnits`). DB columns are NUMERIC; amounts are strings in TS.
 - **Balances**: SQL uses `invoiceBalanceSql` (`src/server/finance/balances.ts`); TS uses `computeOutstandingBalance`. Keep them identical. Only *verified* payments and *approved* credits reduce balances.
-- **Separation**: invoices ≠ payments ≠ renewal forecasts. Never treat an uploaded invoice as paid, or a forecast as an invoice.
+- **Separation**: invoices ≠ payments ≠ renewal forecasts. Never treat a forecast as an invoice. An invoice is paid only through a payment; when the owner's "invoices arrive paid" rule is on (the default), approving an invoice records that payment (`settleInvoiceTx`, FINANCIAL_RULES 17).
+- **Reports and budgets** all add up `SpendEntry` rows from `src/server/finance/spend.ts`. Don't write a second sum. Conversions go through `RateBook`; no rate means "not converted", never a guess.
 - **Authz**: every server action/route calls `authorize("perm")` (`src/lib/auth/guard.ts`); pages call `requirePageSession("perm")`. UI hiding is cosmetic.
 - **Tenancy**: every query filters `organizationId = session.organizationId`. Caches/dedupe are per-org.
 - **Transactions + audit**: each financial mutation runs in `db.transaction` and calls `writeAudit(tx, …)` in the same tx. `audit_events` is append-only (DB trigger).
@@ -24,7 +25,11 @@ Next.js 16 App Router (`src/proxy.ts`, not middleware) · TypeScript strict · T
 npm run dev:db        # embedded Postgres (PGlite) on :54329 — keep running
 npm run db:migrate    # apply migrations
 npm run bootstrap -- --org "Name" --slug name --email owner@x.test   # prints owner invite link
+npm run demo -- --slug name      # fills an EMPTY organization with made-up data
+npm run reset-link -- --email person@x.test   # prints a one-time password reset link
 npm run dev           # app on :3000
+npm run worker        # background jobs: renewal schedule, approvals, reminders, e-mail (docs/RENEWAL_ENGINE.md)
+npm run jobs:once     # the same jobs once, then exit (-- --any-hour ignores the 07:00 rule)
 npm test              # unit + integration (in-memory PGlite, real migrations)
 npm run test:e2e      # Playwright; needs E2E_INVITE_TOKEN (fresh bootstrap) + running app
 npm run typecheck && npm run build

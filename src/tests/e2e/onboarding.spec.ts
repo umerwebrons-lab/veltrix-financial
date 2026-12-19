@@ -56,8 +56,8 @@ test.describe.serial("invitation → MFA → dashboard → sign out → MFA sign
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Subscriptions" })).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/03-dashboard.png`, fullPage: true });
 
-    await page.getByRole("link", { name: "Renewals" }).click();
-    await expect(page.getByText("This module isn't built yet")).toBeVisible();
+    await page.getByRole("link", { name: "Budgets", exact: true }).click();
+    await expect(page.getByText("No budgets yet")).toBeVisible();
   });
 
   test("signs out, then signs in with password + TOTP", async ({ page }) => {

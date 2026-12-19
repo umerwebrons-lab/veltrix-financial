@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Plus, X } from "lucide-react";
 import { Button, ButtonLink, Field, Input, Select, Textarea } from "@/components/ui/primitives";
 import { ActionForm } from "@/components/forms/ActionForm";
+import { PaidFields } from "@/components/forms/PaidFields";
 import { formatMoney, minorUnits, parseAmount, roundMoney, toDecimal, Decimal } from "@/lib/money";
 import type { ActionState } from "@/server/actions/runtime";
 
@@ -36,7 +37,15 @@ export type ReviewInfo = {
   currencyRead: boolean;
 };
 
-export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscriptions, categories, currencies, today, cancelHref, review }: {
+/** Shown when the organization pays before entering invoices. */
+export type PaidRule = {
+  /** Whether saving also approves the invoice, or sends it to someone who can. */
+  canConfirm: boolean;
+  /** What's known about the payment. `null` = this draft was saved as not paid yet. */
+  initial?: { on?: string | null; method?: string | null; account?: string | null } | null;
+};
+
+export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscriptions, categories, currencies, today, cancelHref, review, paidRule }: {
   action: (s: ActionState, f: FormData) => Promise<ActionState>;
   submitLabel: string;
   initial?: Initial;
@@ -47,6 +56,7 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
   today: string;
   cancelHref: string;
   review?: ReviewInfo;
+  paidRule?: PaidRule;
 }) {
   const [vendorId, setVendorId] = useState(initial.vendorId ?? "");
   const vendor = vendors.find((v) => v.id === vendorId);
@@ -56,6 +66,11 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
     initial.lines?.length ? initial.lines.map((l) => ({ key: nextKey++, description: l.description, quantity: trimZeros(l.quantity), unitAmount: trimZeros(l.unitAmount) })) : [blank()]);
   const [discount, setDiscount] = useState(initial.discountAmount && toDecimal(initial.discountAmount).gt(0) ? trimZeros(initial.discountAmount) : "");
   const [tax, setTax] = useState(initial.taxAmount && toDecimal(initial.taxAmount).gt(0) ? trimZeros(initial.taxAmount) : "");
+
+  const [invoiceDate, setInvoiceDate] = useState(initial.invoiceDate ?? (review ? "" : today));
+  const [paid, setPaid] = useState(!!paidRule && paidRule.initial !== null);
+  // Follows the invoice date until a date is read from the document or typed in.
+  const [paidOn, setPaidOn] = useState(paidRule?.initial?.on ?? null);
 
   const subs = subscriptions.filter((s) => s.vendorId === vendorId);
 
@@ -82,7 +97,7 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
   const update = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   return (
-    <ActionForm action={action} submitLabel={submitLabel} pendingLabel="Saving…" className="gap-6"
+    <ActionForm action={action} submitLabel={!paid ? submitLabel : paidRule!.canConfirm ? "Save as paid" : "Send for approval"} pendingLabel="Saving…" className="gap-6"
       footer={<ButtonLink href={cancelHref} variant="ghost">Cancel</ButtonLink>}
       extra={(s) => typeof s?.data?.duplicateOf === "string"
         ? <p className="-mt-2 text-[13px]"><Link className="font-medium text-primary underline-offset-2 hover:underline" href={`/invoices/${s.data.duplicateOf}`}>Open the existing invoice</Link></p>
@@ -104,7 +119,7 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
           <Input id="invoiceNumber" name="invoiceNumber" required maxLength={100} defaultValue={initial.invoiceNumber} className={`font-mono ${warnClass("invoiceNumber") ?? ""}`} aria-describedby={describedBy("invoiceNumber")} autoComplete="off" />
         </Field>
         <Field label="Invoice date" htmlFor="invoiceDate" warning={w.invoiceDate}>
-          <Input id="invoiceDate" name="invoiceDate" type="date" required defaultValue={initial.invoiceDate ?? (review ? "" : today)} className={warnClass("invoiceDate")} aria-describedby={describedBy("invoiceDate")} />
+          <Input id="invoiceDate" name="invoiceDate" type="date" required value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} className={warnClass("invoiceDate")} aria-describedby={describedBy("invoiceDate")} />
         </Field>
         <Field label="Due date" htmlFor="dueDate" warning={w.dueDate}>
           <Input id="dueDate" name="dueDate" type="date" defaultValue={initial.dueDate ?? ""} />
@@ -185,8 +200,27 @@ export function InvoiceForm({ action, submitLabel, initial = {}, vendors, subscr
       {w.taxAmount && <p className="-mt-3 text-[12.5px] text-warning-ink">{w.taxAmount}</p>}
       {!totals.ok && currency && <p className="-mt-3 text-[12.5px] text-warning-ink">Some amounts aren&apos;t valid for {currency} yet ({minorUnits(currency)} decimal places).</p>}
 
+      {paidRule && (
+        <fieldset className="rounded-[var(--radius-panel)] border border-line p-4">
+          <label className="flex items-center gap-3 text-[14px] font-semibold">
+            <input type="checkbox" name="alreadyPaid" checked={paid} onChange={(e) => setPaid(e.target.checked)} className="size-4 accent-primary" />
+            Already paid
+          </label>
+          {paid && (
+            <div className="mt-4">
+              <PaidFields today={today} on={paidOn ?? invoiceDate} onChange={setPaidOn} method={paidRule.initial?.method} account={paidRule.initial?.account}
+                dateHint={review ? (paidRule.initial?.on ? (paidOn === paidRule.initial.on ? "Read from the document." : undefined) : paidOn === null ? "No payment date on the document, so the invoice date is used." : undefined) : undefined} />
+            </div>
+          )}
+        </fieldset>
+      )}
+
       <Field label="Notes" htmlFor="notes"><Textarea id="notes" name="notes" maxLength={4000} defaultValue={initial.notes ?? ""} /></Field>
-      <p className="-mt-2 text-[12.5px] text-muted">Saved as a draft. Drafts don&apos;t count as money owed until someone with approval rights approves them.</p>
+      <p className="-mt-2 text-[12.5px] text-muted">
+        {!paid ? "Saved as a draft. Drafts don't count as money owed until someone with approval rights approves them."
+          : paidRule!.canConfirm ? "The invoice and its payment are recorded together, so nothing shows as due."
+          : "An approver confirms it. The payment is recorded at the same time."}
+      </p>
     </ActionForm>
   );
 }

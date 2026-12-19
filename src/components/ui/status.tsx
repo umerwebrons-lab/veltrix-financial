@@ -30,7 +30,7 @@ const STATUS: Record<string, [string, Tone]> = {
   trial: ["Trial", "forecast"], active: ["Active", "paid"], paused: ["Paused", "warning"], cancelled: ["Cancelled", "neutral"],
   expired: ["Expired", "neutral"], archived: ["Archived", "neutral"],
   // renewals
-  scheduled: ["Scheduled", "forecast"], awaiting_approval: ["Awaiting approval", "warning"], renewed: ["Renewed", "paid"], skipped: ["Skipped", "neutral"],
+  scheduled: ["Scheduled", "forecast"], awaiting_approval: ["Awaiting approval", "warning"], renewed: ["Confirmed", "paid"], skipped: ["Skipped", "neutral"],
   // documents
   uploaded: ["Uploaded", "neutral"], processing: ["Processing", "forecast"], awaiting_budget: ["Waiting for AI budget", "warning"],
   needs_review: ["Needs review", "warning"], extracted: ["Ready to confirm", "owed"], linked: ["Linked", "paid"], rejected: ["Rejected", "neutral"],

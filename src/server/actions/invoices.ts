@@ -3,11 +3,11 @@ import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { actor, fail, ok, str, opt, type ActionState } from "./runtime";
 import {
-  createInvoice, updateDraftInvoice, approveInvoice, voidInvoice, setInvoiceDisputed,
+  createInvoice, updateDraftInvoice, approveInvoice, markInvoicePaid, voidInvoice, setInvoiceDisputed,
 } from "@/server/domain/invoices";
 import { createCreditNote, approveCreditNote, voidCreditNote } from "@/server/domain/payments";
 import { DomainError } from "@/server/domain/common";
-import { invoiceInput } from "./invoice-input";
+import { invoiceInput, paidDetails } from "./invoice-input";
 
 export async function createInvoiceAction(_: ActionState, f: FormData): Promise<ActionState> {
   let id: string;
@@ -27,10 +27,18 @@ export async function updateInvoiceAction(id: string, _: ActionState, f: FormDat
   redirect(`/invoices/${id}`);
 }
 
-export async function approveInvoiceAction(id: string, _: ActionState, _f: FormData): Promise<ActionState> {
-  try { await approveInvoice(await actor("invoice:approve"), id); } catch (e) { return fail(e); }
+/** `as`: "paid" reads the payment fields, "unpaid" leaves the balance owed. */
+export async function approveInvoiceAction(id: string, as: "paid" | "unpaid", _: ActionState, f: FormData): Promise<ActionState> {
+  let paid: boolean;
+  try { ({ paid } = await approveInvoice(await actor("invoice:approve"), id, null, as === "paid" ? paidDetails(f) : null)); } catch (e) { return fail(e); }
   refresh();
-  return ok("Invoice approved.");
+  return ok(paid ? "Invoice approved and recorded as paid." : "Invoice approved.");
+}
+
+export async function markInvoicePaidAction(id: string, _: ActionState, f: FormData): Promise<ActionState> {
+  try { await markInvoicePaid(await actor("payment:write"), id, paidDetails(f)); } catch (e) { return fail(e); }
+  refresh();
+  return ok("Recorded as paid.");
 }
 
 export async function voidInvoiceAction(id: string, _: ActionState, f: FormData): Promise<ActionState> {

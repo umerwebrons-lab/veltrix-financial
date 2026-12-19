@@ -31,7 +31,7 @@ export default async function SettingsPage() {
       <PageHeader title="Settings" />
       <div className="flex flex-col gap-6">
         <Panel className="max-w-3xl">
-          <PanelHeader title="Organization" description={canEdit ? undefined : "Only owners can change these."} />
+          <PanelHeader title="Organization" description={canEdit ? undefined : "Only super admins can change these."} />
           <div className="p-5">
             <ActionForm action={updateSettingsAction} submitLabel="Save settings">
               <fieldset disabled={!canEdit} className="grid gap-4 sm:grid-cols-2">
@@ -41,6 +41,10 @@ export default async function SettingsPage() {
                   {org.baseCurrencyLocked && <input type="hidden" name="baseCurrency" value={org.baseCurrency} />}
                 </Field>
                 <Field label="Timezone" htmlFor="timezone" hint="Decides what “today” and “overdue” mean."><Select id="timezone" name="timezone" defaultValue={org.timezone}><TimezoneOptions /></Select></Field>
+                <label className="flex items-start gap-3 sm:col-span-2">
+                  <input type="checkbox" name="invoicesArrivePaid" defaultChecked={org.invoicesArrivePaid} className="mt-0.5 size-4 accent-primary" />
+                  <span className="text-[13.5px]"><span className="font-medium">Invoices are already paid when they&apos;re added</span><span className="block text-muted">Confirming an invoice also records its payment, so it never shows as due. Turn this off to track unpaid bills and verify each payment separately.</span></span>
+                </label>
                 <label className="flex items-start gap-3 sm:col-span-2">
                   <input type="checkbox" name="requireMfa" defaultChecked={org.requireMfa} className="mt-0.5 size-4 accent-primary" />
                   <span className="text-[13.5px]"><span className="font-medium">Require two-step sign-in for everyone</span><span className="block text-muted">Strongly recommended for financial data.</span></span>

@@ -18,7 +18,8 @@ export const approvalRequests = pgTable("approval_requests", {
   title: text("title").notNull(),
   amount: money("amount"),
   currencyCode: currency(),
-  requestedBy: uuid("requested_by").notNull().references(() => users.id),
+  /** Null when Veltrix opened it (a renewal that needs a decision). */
+  requestedBy: uuid("requested_by").references(() => users.id),
   assignedTo: uuid("assigned_to").references(() => users.id),
   status: approvalStatusEnum("status").notNull().default("pending"),
   dueAt: ts("due_at"),
@@ -37,6 +38,10 @@ export const approvalRequests = pgTable("approval_requests", {
 export const budgetScopeEnum = pgEnum("budget_scope", ["organization", "department", "category", "vendor", "subscription"]);
 export const budgetPeriodEnum = pgEnum("budget_period", ["monthly", "quarterly", "annual"]);
 
+/**
+ * A spending limit that repeats every period until it's stopped. Periods are counted from `period_start`
+ * (always the 1st of a month, so a fiscal year can start in any month). Amounts are in the org's base currency.
+ */
 export const budgets = pgTable("budgets", {
   id: id(),
   organizationId: uuid("organization_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
@@ -45,7 +50,9 @@ export const budgets = pgTable("budgets", {
   scopeRefId: uuid("scope_ref_id"),
   periodType: budgetPeriodEnum("period_type").notNull().default("monthly"),
   periodStart: date("period_start").notNull(),
-  periodEnd: date("period_end").notNull(),
+  /** Last day it applies. Null while the budget keeps repeating. */
+  periodEnd: date("period_end"),
+  /** Limit per period from `period_start`. Later changes are rows in `budget_changes`. */
   amount: money("amount").notNull(),
   currencyCode: currency().notNull(),
   ownerId: uuid("owner_id").references(() => users.id),
@@ -55,8 +62,26 @@ export const budgets = pgTable("budgets", {
   updatedAt: updatedAt(),
 }, (t) => [
   index("budgets_org_period_idx").on(t.organizationId, t.periodStart),
+  // One running budget per thing and rhythm; two would disagree about the same money.
+  uniqueIndex("budgets_scope_uq").on(t.organizationId, t.scope, sql`coalesce(scope_ref_id, '00000000-0000-0000-0000-000000000000')`, t.periodType).where(sql`archived_at IS NULL`),
   check("budgets_period_ck", sql`${t.periodEnd} >= ${t.periodStart}`),
+  check("budgets_start_ck", sql`extract(day from ${t.periodStart}) = 1`),
+  check("budgets_scope_ck", sql`(${t.scope} = 'organization') = (${t.scopeRefId} IS NULL)`),
   check("budgets_amount_ck", sql`${t.amount} >= 0`),
+]);
+
+/** A new limit from a given period on. Earlier periods keep the limit they had. */
+export const budgetChanges = pgTable("budget_changes", {
+  id: id(),
+  organizationId: uuid("organization_id").notNull().references(() => organizations.id, { onDelete: "cascade" }),
+  budgetId: uuid("budget_id").notNull().references(() => budgets.id, { onDelete: "cascade" }),
+  effectiveFrom: date("effective_from").notNull(),
+  amount: money("amount").notNull(),
+  createdBy: uuid("created_by").references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => [
+  uniqueIndex("budget_changes_uq").on(t.budgetId, t.effectiveFrom),
+  check("budget_changes_amount_ck", sql`${t.amount} >= 0`),
 ]);
 
 // ── Currency ─────────────────────────────────────────────────────────────────
@@ -94,12 +119,14 @@ export const notifications = pgTable("notifications", {
   /** Deterministic key so a scheduled notification is created at most once. */
   dedupeKey: text("dedupe_key").notNull(),
   readAt: ts("read_at"),
-  emailStatus: text("email_status"), // null (in-app only) | queued | sent | failed
+  emailStatus: text("email_status"), // null (in-app only) | queued | sent | failed | skipped (no SMTP configured)
+  emailAttempts: integer("email_attempts").notNull().default(0),
   emailSentAt: ts("email_sent_at"),
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("notifications_dedupe_uq").on(t.userId, t.dedupeKey),
   index("notifications_user_unread_idx").on(t.userId, t.readAt),
+  index("notifications_email_queue_idx").on(t.createdAt).where(sql`email_status = 'queued'`),
 ]);
 
 // ── Background job execution log ─────────────────────────────────────────────

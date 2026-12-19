@@ -12,5 +12,5 @@ Browser ──HTTPS──> Caddy (TLS, headers) ──> Next.js app (RSC + serve
 - **Request path**: `src/proxy.ts` sets security headers and redirects requests with no session cookie (an optimistic check only) → page/action → `requirePageSession`/`authorize` (real session, MFA, RBAC) → domain service in `src/server/*` → Drizzle.
 - **Domain services** hold all financial logic and take the session explicitly, so they're testable without Next (integration tests call them against PGlite).
 - **Tenancy**: row-level `organization_id` on every tenant table, enforced in services; cross-tenant FKs are blocked by DB triggers where money moves (allocations).
-- **Dev DB**: `pglite-server` (embedded Postgres over TCP). Tests use in-process PGlite with the real migrations. Prod uses Postgres 17 in Docker, not publicly exposed.
+- **Dev DB**: `scripts/dev-db.ts` (PGlite, embedded Postgres over TCP). Tests use in-process PGlite with the real migrations. Prod uses Postgres 17 in Docker, not publicly exposed.
 - **Config**: environment only (`.env.example`). Secrets never in the image or repo.

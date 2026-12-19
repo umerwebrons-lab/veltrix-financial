@@ -35,7 +35,9 @@ export async function pdfText(bytes: Uint8Array): Promise<{ text: string; pages:
   const pdf = await loadPdf(bytes);
   try {
     const { text, totalPages } = await extractText(pdf, { mergePages: false });
-    return { text: (text as string[]).join("\n\f\n"), pages: totalPages };
+    // pdf.js returns NUL for a glyph the font doesn't identify. Keep it visible as "unreadable": it can be a
+    // minus sign, and Postgres rejects NUL in text.
+    return { text: (text as string[]).join("\n\f\n").replace(/\u0000/g, "\uFFFD"), pages: totalPages };
   } finally {
     await closePdf(pdf);
   }

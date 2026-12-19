@@ -3,10 +3,11 @@ import { db, type DbOrTx } from "@/db";
 import { subscriptions, subscriptionTerms, subscriptionPrices, vendors, memberships } from "@/db/schema";
 import { writeAudit } from "@/lib/audit";
 import { moneyString, parseAmount, toDecimal } from "@/lib/money";
-import { addDaysIso } from "@/lib/dates";
+import { addDaysIso, formatDate, todayInTz } from "@/lib/dates";
 import { type Actor, DomainError, assertCan, auditActor, assertCurrency, assertIsoDate, clean } from "./common";
 import { assertTimezone } from "./common";
 import { assertReference } from "./reference";
+import { syncRenewals } from "@/server/renewals/sync";
 
 export const BILLING_CYCLES = ["daily", "weekly", "monthly", "quarterly", "semiannual", "annual", "custom"] as const;
 export type BillingCycle = (typeof BILLING_CYCLES)[number];
@@ -129,6 +130,7 @@ export async function createSubscription(actor: Actor, input: CreateSubscription
       organizationId: actor.organizationId, subscriptionId: sub!.id, amount, currencyCode: currency, effectiveFrom, createdBy: actor.userId, changeReason: "Initial price",
     });
     await writeAudit(tx, auditActor(actor), { action: "subscription.create", resourceType: "subscription", resourceId: sub!.id, after: { ...sub, terms, amount, currency } });
+    await syncRenewals(tx, actor.organizationId, sub!.id);
     return { id: sub!.id };
   });
 }
@@ -147,34 +149,45 @@ export async function updateSubscriptionDetails(actor: Actor, id: string, input:
     const details = await validateDetails(tx, actor, input);
     const [after] = await tx.update(subscriptions).set({ ...details, updatedAt: new Date() }).where(eq(subscriptions.id, id)).returning();
     await writeAudit(tx, auditActor(actor), { action: "subscription.update", resourceType: "subscription", resourceId: id, before, after });
+    if (before.renewalMode !== details.renewalMode || before.name !== details.name) await syncRenewals(tx, actor.organizationId, id);
   });
 }
 
 /** Price history: closes the open price the day before `effectiveFrom` and opens a new one. */
-export async function changePrice(actor: Actor, id: string, input: { amount: string; currency: string; effectiveFrom: string; reason?: string | null }): Promise<{ increased: boolean }> {
+export type PriceChange = { amount: string; currency: string; effectiveFrom: string; reason?: string | null };
+
+export async function changePrice(actor: Actor, id: string, input: PriceChange): Promise<{ increased: boolean }> {
   assertCan(actor, "subscription:write");
+  return db.transaction((tx) => changePriceTx(tx, actor, id, input));
+}
+
+/** Permission is the caller's job: a renewal decision can also set a new price. */
+export async function changePriceTx(tx: DbOrTx, actor: Actor, id: string, input: PriceChange, now = new Date()): Promise<{ increased: boolean }> {
   assertIsoDate(input.effectiveFrom, "Effective date");
   const currency = assertCurrency(input.currency);
   const amount = amountOrThrow(input.amount, currency);
-  return db.transaction(async (tx) => {
-    const sub = await loadForUpdate(tx, actor, id);
-    if (sub.status === "archived" || sub.status === "cancelled") throw new DomainError("conflict", "Prices can't change on a cancelled or archived subscription.");
-    const [open] = await tx.select().from(subscriptionPrices).where(and(eq(subscriptionPrices.subscriptionId, id), isNull(subscriptionPrices.effectiveTo))).for("update");
-    if (!open) throw new DomainError("conflict", "This subscription has no current price.");
-    if (input.effectiveFrom <= open.effectiveFrom) throw new DomainError("invalid", `The new price must start after ${open.effectiveFrom}, when the current price took effect.`);
-    if (toDecimal(open.amount).eq(toDecimal(amount)) && open.currencyCode === currency) throw new DomainError("invalid", "That's the current price.");
-    await tx.update(subscriptionPrices).set({ effectiveTo: addDaysIso(input.effectiveFrom, -1) }).where(eq(subscriptionPrices.id, open.id));
-    await tx.insert(subscriptionPrices).values({
-      organizationId: actor.organizationId, subscriptionId: id, amount, currencyCode: currency,
-      effectiveFrom: input.effectiveFrom, changeReason: clean(input.reason, 500), createdBy: actor.userId,
-    });
-    const increased = open.currencyCode === currency && toDecimal(amount).gt(toDecimal(open.amount));
-    await writeAudit(tx, auditActor(actor), {
-      action: "subscription.price_change", resourceType: "subscription", resourceId: id,
-      before: { amount: open.amount, currency: open.currencyCode }, after: { amount, currency, effectiveFrom: input.effectiveFrom },
-    });
-    return { increased };
+  const sub = await loadForUpdate(tx, actor, id);
+  if (sub.status === "archived" || sub.status === "cancelled") throw new DomainError("conflict", "Prices can't change on a cancelled or archived subscription.");
+  const [open] = await tx.select().from(subscriptionPrices).where(and(eq(subscriptionPrices.subscriptionId, id), isNull(subscriptionPrices.effectiveTo))).for("update");
+  if (!open) throw new DomainError("conflict", "This subscription has no current price.");
+  // A price nobody has been charged yet can be replaced from its own first day. Its row then closes with an empty range:
+  // it stays in the history and no billing date can match it.
+  const [term] = await tx.select({ tz: subscriptionTerms.billingTimezone }).from(subscriptionTerms).where(and(eq(subscriptionTerms.subscriptionId, id), isNull(subscriptionTerms.effectiveTo)));
+  const replacesUnused = input.effectiveFrom === open.effectiveFrom && open.effectiveFrom >= todayInTz(term?.tz ?? "UTC", now);
+  if (input.effectiveFrom <= open.effectiveFrom && !replacesUnused) throw new DomainError("invalid", `The new price must start after ${formatDate(open.effectiveFrom)}, when the current price took effect.`);
+  if (toDecimal(open.amount).eq(toDecimal(amount)) && open.currencyCode === currency) throw new DomainError("invalid", "That's the current price.");
+  await tx.update(subscriptionPrices).set({ effectiveTo: addDaysIso(input.effectiveFrom, -1) }).where(eq(subscriptionPrices.id, open.id));
+  await tx.insert(subscriptionPrices).values({
+    organizationId: actor.organizationId, subscriptionId: id, amount, currencyCode: currency,
+    effectiveFrom: input.effectiveFrom, changeReason: clean(input.reason, 500), createdBy: actor.userId,
   });
+  const increased = open.currencyCode === currency && toDecimal(amount).gt(toDecimal(open.amount));
+  await writeAudit(tx, auditActor(actor), {
+    action: "subscription.price_change", resourceType: "subscription", resourceId: id,
+    before: { amount: open.amount, currency: open.currencyCode }, after: { amount, currency, effectiveFrom: input.effectiveFrom },
+  });
+  await syncRenewals(tx, actor.organizationId, id);
+  return { increased };
 }
 
 /** Terms history: closes the open term and opens a new one from `effectiveFrom`. */
@@ -188,10 +201,11 @@ export async function changeTerms(actor: Actor, id: string, input: TermsInput & 
     if (sub.status === "archived" || sub.status === "cancelled") throw new DomainError("conflict", "Terms can't change on a cancelled or archived subscription.");
     const [open] = await tx.select().from(subscriptionTerms).where(and(eq(subscriptionTerms.subscriptionId, id), isNull(subscriptionTerms.effectiveTo))).for("update");
     if (!open) throw new DomainError("conflict", "This subscription has no current terms.");
-    if (input.effectiveFrom <= open.effectiveFrom) throw new DomainError("invalid", `New terms must start after ${open.effectiveFrom}.`);
+    if (input.effectiveFrom <= open.effectiveFrom) throw new DomainError("invalid", `New terms must start after ${formatDate(open.effectiveFrom)}.`);
     await tx.update(subscriptionTerms).set({ effectiveTo: addDaysIso(input.effectiveFrom, -1) }).where(eq(subscriptionTerms.id, open.id));
     await tx.insert(subscriptionTerms).values({ organizationId: actor.organizationId, subscriptionId: id, ...terms, effectiveFrom: input.effectiveFrom, createdBy: actor.userId });
     await writeAudit(tx, auditActor(actor), { action: "subscription.terms_change", resourceType: "subscription", resourceId: id, before: open, after: { ...terms, effectiveFrom: input.effectiveFrom } });
+    await syncRenewals(tx, actor.organizationId, id);
   });
 }
 
@@ -217,33 +231,37 @@ export type LifecycleAction =
 
 export async function changeLifecycle(actor: Actor, id: string, action: LifecycleAction): Promise<void> {
   assertCan(actor, "subscription:write");
-  await db.transaction(async (tx) => {
-    const before = await loadForUpdate(tx, actor, id);
-    const from = before.status as Status;
-    let to: Status;
-    const patch: Partial<typeof subscriptions.$inferInsert> = { updatedAt: new Date() };
-    switch (action.type) {
-      case "activate": to = "active"; patch.trialEndDate = null; break;
-      case "pause":
-        to = "paused"; assertIsoDate(action.resumeDate, "Resume date");
-        patch.pausedAt = new Date(); patch.resumeDate = action.resumeDate ?? null; break;
-      case "resume": to = "active"; patch.pausedAt = null; patch.resumeDate = null; break;
-      case "cancel":
-        to = "cancelled"; assertIsoDate(action.effectiveDate, "Cancellation date");
-        patch.cancelledAt = new Date(); patch.cancellationEffectiveDate = action.effectiveDate;
-        if (action.reason) patch.notes = [before.notes, `Cancelled: ${clean(action.reason, 500)}`].filter(Boolean).join("\n");
-        break;
-      case "reactivate": to = "active"; patch.cancelledAt = null; patch.cancellationEffectiveDate = null; break;
-      case "archive": to = "archived"; patch.archivedAt = new Date(); break;
-      case "restore": to = before.cancellationEffectiveDate ? "cancelled" : "expired"; patch.archivedAt = null; break;
-    }
-    if (from === to || !TRANSITIONS[from].includes(to)) {
-      throw new DomainError("conflict", `A ${from} subscription can't be moved to ${to}.`);
-    }
-    if (action.type === "archive" && from !== "cancelled" && from !== "expired") throw new DomainError("conflict", "Cancel the subscription before archiving it.");
-    await tx.update(subscriptions).set({ ...patch, status: to }).where(eq(subscriptions.id, id));
-    await writeAudit(tx, auditActor(actor), { action: `subscription.${action.type}`, resourceType: "subscription", resourceId: id, before: { status: from }, after: { status: to, ...patch } });
-  });
+  await db.transaction((tx) => changeLifecycleTx(tx, actor, id, action));
+}
+
+/** Permission is the caller's job: deciding not to renew also cancels. */
+export async function changeLifecycleTx(tx: DbOrTx, actor: Actor, id: string, action: LifecycleAction): Promise<void> {
+  const before = await loadForUpdate(tx, actor, id);
+  const from = before.status as Status;
+  let to: Status;
+  const patch: Partial<typeof subscriptions.$inferInsert> = { updatedAt: new Date() };
+  switch (action.type) {
+    case "activate": to = "active"; patch.trialEndDate = null; break;
+    case "pause":
+      to = "paused"; assertIsoDate(action.resumeDate, "Resume date");
+      patch.pausedAt = new Date(); patch.resumeDate = action.resumeDate ?? null; break;
+    case "resume": to = "active"; patch.pausedAt = null; patch.resumeDate = null; break;
+    case "cancel":
+      to = "cancelled"; assertIsoDate(action.effectiveDate, "Cancellation date");
+      patch.cancelledAt = new Date(); patch.cancellationEffectiveDate = action.effectiveDate;
+      if (action.reason) patch.notes = [before.notes, `Cancelled: ${clean(action.reason, 500)}`].filter(Boolean).join("\n");
+      break;
+    case "reactivate": to = "active"; patch.cancelledAt = null; patch.cancellationEffectiveDate = null; break;
+    case "archive": to = "archived"; patch.archivedAt = new Date(); break;
+    case "restore": to = before.cancellationEffectiveDate ? "cancelled" : "expired"; patch.archivedAt = null; break;
+  }
+  if (from === to || !TRANSITIONS[from].includes(to)) {
+    throw new DomainError("conflict", `A ${from} subscription can't be moved to ${to}.`);
+  }
+  if (action.type === "archive" && from !== "cancelled" && from !== "expired") throw new DomainError("conflict", "Cancel the subscription before archiving it.");
+  await tx.update(subscriptions).set({ ...patch, status: to }).where(eq(subscriptions.id, id));
+  await writeAudit(tx, auditActor(actor), { action: `subscription.${action.type}`, resourceType: "subscription", resourceId: id, before: { status: from }, after: { status: to, ...patch } });
+  await syncRenewals(tx, actor.organizationId, id);
 }
 
 export async function getCurrentTermsAndPrice(organizationId: string, subscriptionId: string) {
@@ -253,5 +271,5 @@ export async function getCurrentTermsAndPrice(organizationId: string, subscripti
 }
 
 export async function getPriceHistory(organizationId: string, subscriptionId: string) {
-  return db.select().from(subscriptionPrices).where(and(eq(subscriptionPrices.organizationId, organizationId), eq(subscriptionPrices.subscriptionId, subscriptionId))).orderBy(desc(subscriptionPrices.effectiveFrom));
+  return db.select().from(subscriptionPrices).where(and(eq(subscriptionPrices.organizationId, organizationId), eq(subscriptionPrices.subscriptionId, subscriptionId))).orderBy(desc(subscriptionPrices.effectiveFrom), desc(subscriptionPrices.createdAt));
 }

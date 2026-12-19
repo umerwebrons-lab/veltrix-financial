@@ -2,25 +2,42 @@ import { forwardRef } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
-// ── Wordmark ─────────────────────────────────────────────────────────────────
+// ── Logo ─────────────────────────────────────────────────────────────────────
+/** The mark: a solid arm (paid) and one in instalments (to come). Same drawing as public/brand/icon.svg. Decorative: always next to a name or inside a labelled link. */
+export function LogoMark({ size = 32, className }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={cn("shrink-0", className)} aria-hidden>
+      <rect width="64" height="64" rx="14" className="fill-primary" />
+      <path fill="#fff" d="M9 14H22L32 38H45L40 50H24Z" />
+      <path fill="#fff" d="M37 26H50L46.67 34H33.67Z" />
+      <path fill="#6EE7B7" d="M42 14H55L51.67 22H38.67Z" />
+    </svg>
+  );
+}
+
 export function Wordmark({ className }: { className?: string }) {
   return (
-    <span className={cn("font-display text-[22px] font-extrabold tracking-[-0.04em] text-ink", className)} aria-label="Veltrix">
+    <span role="img" className={cn("font-display text-[22px] font-extrabold tracking-[-0.04em] text-ink", className)} aria-label="Veltrix">
       veltrix<span className="text-primary">.</span>
     </span>
   );
 }
 
+/** Mark and wordmark side by side. */
+export function Logo({ className }: { className?: string }) {
+  return <span className={cn("inline-flex items-center gap-2.5", className)}><LogoMark size={34} /><Wordmark className="text-[24px] leading-none" /></span>;
+}
+
 // ── Button ───────────────────────────────────────────────────────────────────
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 const variants: Record<Variant, string> = {
-  primary: "bg-primary text-white hover:bg-primary-hover",
+  primary: "bg-primary text-white hover:bg-primary-hover hover:shadow-[var(--shadow-lift)]",
   secondary: "bg-surface text-ink border border-line hover:bg-wash",
   ghost: "text-ink-2 hover:bg-wash",
   danger: "bg-danger text-white hover:bg-danger-ink",
 };
 const base =
-  "inline-flex items-center justify-center gap-2 rounded-[var(--radius-control)] px-3.5 h-9 text-[13.5px] font-medium transition-colors disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap";
+  "inline-flex items-center justify-center gap-2 rounded-[var(--radius-control)] px-3.5 h-9 text-[13.5px] font-medium transition-[color,background-color,box-shadow,transform] duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap";
 
 export const Button = forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }>(
   ({ variant = "primary", className, ...props }, ref) => (
@@ -73,7 +90,7 @@ export function FormError({ message }: { message?: string | null }) {
 
 // ── Layout ───────────────────────────────────────────────────────────────────
 export function Panel({ className, children, ...p }: React.HTMLAttributes<HTMLElement>) {
-  return <section className={cn("rounded-[var(--radius-panel)] border border-line bg-surface", className)} {...p}>{children}</section>;
+  return <section className={cn("rounded-[var(--radius-panel)] border border-line bg-surface shadow-[var(--shadow-panel)]", className)} {...p}>{children}</section>;
 }
 
 export function PanelHeader({ title, description, actions }: { title: string; description?: string; actions?: React.ReactNode }) {

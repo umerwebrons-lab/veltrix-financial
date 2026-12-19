@@ -29,6 +29,10 @@ test.describe.serial("M2 money flow: vendor → subscription → invoice → pay
 
   test("adds a category and a vendor", async () => {
     await page.goto("/settings");
+    // This flow covers organizations that track unpaid bills. Invoices that arrive paid: documents and renewals flows.
+    await page.getByLabel("Invoices are already paid").uncheck();
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("Settings saved.")).toBeVisible();
     await page.getByLabel("New category").fill("Software");
     await page.getByRole("button", { name: "Add" }).first().click();
     await expect(page.getByLabel("Category name")).toHaveValue("Software");
@@ -64,6 +68,7 @@ test.describe.serial("M2 money flow: vendor → subscription → invoice → pay
 
   test("enters an invoice as a draft, blocks a duplicate, approves it", async () => {
     await page.goto("/invoices/new");
+    await expect(page.getByLabel("Already paid")).toHaveCount(0);
     await page.getByLabel("Vendor").selectOption({ label: "Northwind Cloud, Inc." });
     await page.getByLabel("Invoice number").fill("NW-1001");
     await page.getByLabel("Due date").fill("2026-12-31");

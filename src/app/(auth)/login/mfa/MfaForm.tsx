@@ -2,6 +2,7 @@
 import { useActionState } from "react";
 import { Field, Input, FormError } from "@/components/ui/primitives";
 import { mfaAction } from "../../actions";
+import { RememberDevice } from "../../RememberDevice";
 import { SubmitButton } from "../../SubmitButton";
 
 export function MfaForm() {
@@ -13,6 +14,7 @@ export function MfaForm() {
         <Input id="code" name="code" inputMode="numeric" autoComplete="one-time-code" required autoFocus
           className="font-mono text-[16px] tracking-[0.3em]" maxLength={11} />
       </Field>
+      <RememberDevice />
       <SubmitButton pendingLabel="Verifying…">Verify</SubmitButton>
     </form>
   );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseInvoiceText, findDates, findMoney, parseNumber, mergeExtractions, emptyExtraction, fromAiOutput, isConfident, weakFields,
-  numberShape, reviewRemarks, type VendorProfile, type AiInvoiceJson,
+  numberShape, reviewRemarks, type VendorProfile, type AiInvoiceJson, readPayment
 } from "@/server/extraction/rules";
 import { sniffType, safeDisplayName, imageDimensions } from "@/lib/files";
 import { neuronsFor, parseModelOutput, clipForModel } from "@/server/extraction/ai";
@@ -129,6 +129,90 @@ describe("layouts", () => {
     const t = CLEAN.replace("Invoice number: NW-2026-0042", "Ref NW-2026-0042");
     expect(val(t, "invoiceNumber")).toBeNull();
     expect(read(t, [vendor({ numberShapes: [numberShape("NW-2025-0001")] })]).fields.invoiceNumber).toMatchObject({ value: "NW-2026-0042", source: "template" });
+  });
+});
+
+// Two-column header flattened to labels-then-values, wrapped dates, and glyphs the PDF font doesn't identify (U+FFFD).
+const COLUMNS = `Invoice Northwind Cloud, Inc.
+Invoice Date:
+Invoice #:
+Payment Terms:
+Due Date:
+Account Number:
+Currency:
+Payment Method:
+Bill To Address:
+Nov 3, 2026
+NWC900417
+Due Upon Receipt
+Nov 3, 2026
+7700123456
+USD
+Visa ******* 4242
+Fabrikam Synthetic LLC
+1 Example Street
+Charge Description Billing Period Subtotal Taxes, Fees &
+Surcharges Total
+Calling plan Monthly
+Nov 3, 2026 � Dec 2,
+2026 $40.00 $6.00 $46.00
+Subtotal $40.00
+Total �Including Taxes, Fees & Surcharges) $46.00
+Invoice Balance $0.00
+Taxes, Fees & Surcharge Details
+Calling plan Sales Tax State $40.00 $4.00
+Calling plan Transit Tax City $40.00 $2.50
+Calling plan Sales Tax State $�10.00 $�0.50
+Total of Taxes, Fees & Surcharges $6.00
+Invoice Total $46.00
+Nov 3, 2026 P�1 Payment �$46.00
+Invoice Balance $0.00`;
+
+describe("label block followed by value block", () => {
+  it("pairs labels and values by position and reads the rest of the layout", () => {
+    const ex = read(COLUMNS);
+    expect(Object.fromEntries(Object.entries(ex.fields).map(([k, f]) => [k, f.value]))).toEqual({
+      vendor: "Northwind Cloud Inc.", invoiceNumber: "NWC900417", invoiceDate: "2026-11-03", dueDate: "2026-11-03",
+      periodStart: "2026-11-03", periodEnd: "2026-12-02", currency: "USD", subtotal: "40.00", taxAmount: "6.00", totalAmount: "46.00",
+    });
+    expect(ex.flags).toEqual(["marked_paid"]); // zero balance: shown to the reviewer, never recorded as a payment
+    expect(ex.notes).toEqual([]);
+    expect(isConfident(ex)).toBe(true);
+  });
+  it("doesn't pair anything when a blank value shifts the block", () => {
+    const ex = read(COLUMNS.replace("Due Upon Receipt\n", ""));
+    expect(ex.fields.invoiceNumber.value).toBeNull();
+    expect(ex.fields.dueDate.value).toBeNull();
+    expect(isConfident(ex)).toBe(false);
+  });
+  it("never drops a possible minus sign", () => {
+    expect(findMoney("Credit $�13.35")[0]).toMatchObject({ amount: "13.35", signUnknown: true });
+    expect(findMoney("Payment �$46.00")[0]).toMatchObject({ signUnknown: true });
+    expect(findMoney("Paid $46.00")[0]).toMatchObject({ signUnknown: false });
+    const noTotalTax = read(COLUMNS.replace("Total of Taxes, Fees & Surcharges $6.00\n", ""));
+    expect(noTotalTax.fields.taxAmount.value).toBeNull();
+    expect(noTotalTax.notes.join(" ")).toMatch(/may be a minus sign/);
+    const total = read(CLEAN.replace("Total due USD 1,500.00", "Total due $�1,500.00"));
+    expect(total.fields.totalAmount.value).toBeNull();
+    expect(total.notes.join(" ")).toMatch(/can't be read and may be a minus sign/);
+  });
+});
+
+describe("when and how it was paid", () => {
+  it("reads the payment line and the card, past glyphs the font doesn't identify", () => {
+    expect(readPayment(COLUMNS)).toEqual({ on: "2026-11-03", card: "Visa 4242" });
+    expect(readPayment("Date paid November 18, 2026\nPayment method Mastercard ending in 1111")).toEqual({ on: "2026-11-18", card: "Mastercard 1111" });
+    expect(readPayment("$15.25 paid on 2026-10-20").on).toBe("2026-10-20");
+  });
+  it("ignores dates that aren't a payment, and leaves unclear ones empty", () => {
+    for (const t of ["Payment due 3 December 2026", "Payment terms: net 30 from 3 November 2026", "Next payment 26 December 2026", "Unpaid as of 3 November 2026", CLEAN]) expect(readPayment(t).on).toBeNull();
+    expect(readPayment("Paid 03/04/2026").on).toBeNull();
+    expect(readPayment("Payment 3 November 2026 $10.00\nPayment 9 November 2026 $36.00").on).toBeNull();
+  });
+  it("never keeps more of a card number than its last four digits", () => {
+    expect(readPayment("Visa 4111 1111 1111 1234").card).toBeNull();
+    expect(readPayment("Visa 4111-1111-1111-1234").card).toBeNull();
+    expect(readPayment("Visa 4111111111111234").card).toBeNull();
   });
 });
 

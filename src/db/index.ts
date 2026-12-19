@@ -14,12 +14,12 @@ const holder: Holder = (g.__veltrixDb ??= {});
 function connect(): DB {
   const url = process.env["DATABASE_URL"];
   if (!url) throw new Error("DATABASE_URL is not set");
-  // DATABASE_PREPARE=false marks the local pglite-server (see .env.example).
+  // DATABASE_PREPARE=false marks the local dev database (see .env.example).
   const devPglite = process.env["DATABASE_PREPARE"] === "false";
   holder.client = postgres(url, {
     max: Number(process.env["DATABASE_POOL_MAX"] ?? 10),
     prepare: !devPglite,
-    // Custom-type discovery runs an extra catalog query on first use, which pglite-server's multiplexer mishandles.
+    // Custom-type discovery runs an extra catalog query on first use, which the dev database mishandles.
     fetch_types: !devPglite,
   });
   return drizzle(holder.client, { schema });

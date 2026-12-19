@@ -2,7 +2,8 @@ import { cn } from "@/lib/utils";
 
 export function Table({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className="overflow-x-auto">
+    // Positioned, so hidden labels inside scroll with the table instead of widening the page.
+    <div className="relative overflow-x-auto">
       <table className={cn("w-full border-collapse text-[13.5px]", className)}>{children}</table>
     </div>
   );

@@ -63,6 +63,7 @@ Auth and org scoping are pulled into M1 because every financial action depends o
 - CSV/XLSX export with permission checks and audit
 
 ### M6 — Security and production
+_Prepared; what still needs a server is listed in PROGRESS.md and DEPLOYMENT.md._
 - Security audit, authn/authz test suites, rate limiting, CSP nonces
 - Docker images, compose validation, Caddy TLS, Linux hardening runbook
 - Backup and **restore test**, monitoring and health checks
