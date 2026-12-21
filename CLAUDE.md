@@ -1,6 +1,6 @@
 # CLAUDE.md — Veltrix Financial Operations
 
-Start every session by reading `docs/PROGRESS.md`, then only the files that task needs.
+Start every session by reading `docs/HANDOFF.md` and `docs/PROGRESS.md`, then only the files that task needs.
 Spec = the Veltrix directive (summarized in `docs/IMPLEMENTATION_PLAN.md`). Design = `docs/DESIGN_SYSTEM.md`.
 
 @AGENTS.md
@@ -31,7 +31,7 @@ npm run dev           # app on :3000
 npm run worker        # background jobs: renewal schedule, approvals, reminders, e-mail (docs/RENEWAL_ENGINE.md)
 npm run jobs:once     # the same jobs once, then exit (-- --any-hour ignores the 07:00 rule)
 npm test              # unit + integration (in-memory PGlite, real migrations)
-npm run test:e2e      # Playwright; needs E2E_INVITE_TOKEN (fresh bootstrap) + running app
+bash scripts/e2e.sh [flow]   # Playwright, with fresh made-up organizations; needs the app and database running
 npm run typecheck && npm run build
 npm run db:generate -- --name <change>   # after editing src/db/schema/*
 ```

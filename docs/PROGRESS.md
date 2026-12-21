@@ -136,3 +136,8 @@ Owner decision: invoices are added after they've been paid, so they must never s
 - `npm test`: 403 tests. `npm run test:e2e`: 48 tests in 7 flows; `account-flow.spec.ts` (10) needs `E2E_ACCOUNT_INVITE_TOKEN` and `E2E_ACCOUNT_EMAIL`, its e-mail part also `E2E_SMTP_PORT`.
 - E-mail was sent over a real SMTP connection to a test server on this computer; a real provider hasn't been tried.
 - Known limit: someone who loses both their phone and their recovery codes can't reset two-step verification themselves.
+
+## Deployment from GitHub to cPanel: prepared, switched off (2026-12-19)
+- Workflow "Check and deploy", release packing, activation with automatic rollback, and a rehearsal on Linux with PostgreSQL 17 in every run (`CPANEL.md`). Never run on the real hosting account.
+- Bugs found by the rehearsal and fixed: background jobs and OCR were missing packages in production builds; the OCR gap also affected the Docker image.
+- Waiting for the owner's choice of database and access: see `HANDOFF.md`.
