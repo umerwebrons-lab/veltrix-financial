@@ -1,7 +1,7 @@
 "use server";
 import { refresh } from "next/cache";
 import { actor, fail, ok, type ActionState } from "./runtime";
-import { AuthError, changePassword, forgetDevices } from "@/lib/auth/service";
+import { AuthError, changePassword, forgetDevices, renewRecoveryCodes } from "@/lib/auth/service";
 import { requestMeta, sessionToken, setSessionCookie } from "@/lib/auth/session";
 
 /** One of your own remembered devices, or "all" of them. */
@@ -23,4 +23,16 @@ export async function changePasswordAction(_: ActionState, f: FormData): Promise
   }
   refresh();
   return ok("Password changed.");
+}
+
+/** Your own new recovery codes, shown once. */
+export async function renewRecoveryCodesAction(_: ActionState, f: FormData): Promise<ActionState> {
+  try {
+    await actor();
+    const codes = await renewRecoveryCodes((await sessionToken()) ?? "", String(f.get("code") ?? "").slice(0, 10), await requestMeta());
+    refresh();
+    return ok("New recovery codes made. The old ones no longer work.", { codes });
+  } catch (e) {
+    return e instanceof AuthError ? { error: e.message, at: Date.now() } : fail(e);
+  }
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ChevronRight, ShieldCheck } from "lucide-react";
+import { ChevronRight, CircleCheck, FileUp, Globe, Plus, Repeat, ShieldCheck } from "lucide-react";
 import { requirePageSession } from "@/lib/auth/guard";
 import { auditLabel } from "@/lib/audit-labels";
 import { daysBetween, formatDate, monthStart, todayInTz } from "@/lib/dates";
@@ -22,6 +22,7 @@ import { SpendLandscape, type MonthPoint } from "@/components/dashboard/SpendLan
 import { SpendRing, type Slice } from "@/components/dashboard/SpendRing";
 import { UpcomingRenewals } from "@/components/dashboard/UpcomingRenewals";
 import { ViewAs } from "@/components/dashboard/ViewAs";
+import { SearchHint } from "@/components/dashboard/SearchHint";
 import { CountUp } from "@/components/ui/CountUp";
 import { Money } from "@/components/ui/money";
 import { ButtonLink, EmptyState, Mono, Panel, PanelHeader } from "@/components/ui/primitives";
@@ -30,14 +31,19 @@ import { deadlineLabel } from "./renewals/deadline";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
-function Figure({ label, swatch, text, note, alert }: { label: string; swatch: string; text: string; note: React.ReactNode; alert?: boolean }) {
+function Figure({ label, swatch, text, note, alert, href }: { label: string; swatch: string; text: string; note: React.ReactNode; alert?: boolean; href: string }) {
   return (
-    <Panel className="min-w-0 px-5 py-4">
-      <p className="flex items-center gap-2 text-[13px] text-muted"><span aria-hidden className={`size-2.5 rounded-[3px] ${swatch}`} />{label}</p>
+    <Link href={href} className="lift group block min-w-0 rounded-[var(--radius-panel)] border border-line bg-surface px-5 py-4 shadow-[var(--shadow-panel)]">
+      <p className="flex items-center gap-2 text-[13px] text-muted"><span aria-hidden className={`size-2.5 rounded-[3px] ${swatch}`} />{label}<ChevronRight size={15} aria-hidden className="ml-auto text-faint opacity-0 transition-opacity group-hover:opacity-100" /></p>
       <p className={`mt-2 font-display text-[26px] leading-none font-extrabold tracking-[-0.03em] ${alert ? "text-danger-ink" : ""}`}><CountUp text={text} /></p>
       <p className="mt-2 text-[12.5px] text-muted">{note}</p>
-    </Panel>
+    </Link>
   );
+}
+
+function greeting(timezone: string): string {
+  const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  return h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 const More = ({ href, children }: { href: string; children: string }) => <Link href={href} className="text-[13px] font-medium text-primary hover:underline">{children}</Link>;
 
@@ -110,6 +116,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     <>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
+          <p className="text-[14px] font-medium text-primary">{greeting(s.timezone)}, {s.name.split(/\s+/)[0]}</p>
           <h1 className="text-[26px] leading-tight font-extrabold">Financial position</h1>
           <p className="mt-1 text-[14px] text-muted">{formatDate(today, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}, amounts in {base}</p>
         </div>
@@ -119,14 +126,15 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           {may("invoice:write") && <ButtonLink href="/invoices/new">Add invoice</ButtonLink>}
         </div>
       </div>
+      <QuickActions may={may} />
       {role !== s.role && <p role="status" className="mb-5 rounded-[var(--radius-control)] bg-primary-soft px-4 py-2.5 text-[13.5px] text-ink-2">This is the dashboard {ROLE_LABELS[role].toLowerCase()}s see. Your own access hasn&apos;t changed. <Link href="/" className="font-medium text-primary underline">Back to yours</Link></p>}
 
       {seeMoney && (
         <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Figure label="Paid this month" swatch="bg-success" text={money(p.paidThisMonth)} note={p.refundsThisMonth !== "0" ? <>Refunds received <Money amount={p.refundsThisMonth} currency={base} /></> : "Verified payments only"} />
-          <Figure label="Outstanding" swatch="bg-primary" text={money(p.outstanding)} note="Approved invoices not yet paid" />
-          <Figure label="Overdue" swatch="bg-danger" text={money(p.overdue)} alert={!toDecimal(p.overdue).isZero()} note={`${plural(p.overdueCount, "invoice", "invoices")} past due`} />
-          <Figure label="Expected next 30 days" swatch="hatch-forecast" text={money(p.forecast30)} note="Subscriptions, domains and hosting" />
+          <Figure label="Paid this month" swatch="bg-success" href="/payments" text={money(p.paidThisMonth)} note={p.refundsThisMonth !== "0" ? <>Refunds received <Money amount={p.refundsThisMonth} currency={base} /></> : "Verified payments only"} />
+          <Figure label="Outstanding" swatch="bg-primary" href="/invoices?filter=unpaid" text={money(p.outstanding)} note="Approved invoices not yet paid" />
+          <Figure label="Overdue" swatch="bg-danger" href="/invoices?filter=overdue" text={money(p.overdue)} alert={!toDecimal(p.overdue).isZero()} note={`${plural(p.overdueCount, "invoice", "invoices")} past due`} />
+          <Figure label="Expected next 30 days" swatch="hatch-forecast" href="/renewals" text={money(p.forecast30)} note="Subscriptions, domains and hosting" />
         </div>
       )}
 
@@ -183,8 +191,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       <div className={`mt-6 grid grid-cols-1 items-start gap-6 ${seeMoney || activity ? "lg:grid-cols-2" : ""}`}>
         <div className="flex min-w-0 flex-col gap-6">
         <Panel>
-          <PanelHeader title="Needs attention" />
-          {todo.length === 0 ? <p className="px-5 py-8 text-center text-[13.5px] text-muted">Nothing is waiting for you.</p> : (
+          <PanelHeader title="Needs attention" actions={todo.length > 0 && <span className="num rounded-full bg-warning-soft px-2 text-[12px] font-semibold leading-5 text-warning-ink">{todo.length}</span>} />
+          {todo.length === 0 ? <p className="flex items-center justify-center gap-2 px-5 py-8 text-[13.5px] text-muted"><CircleCheck size={17} aria-hidden className="text-success" />Nothing is waiting for you.</p> : (
             <ul className="divide-y divide-line-soft">
               {todo.map(([n, text, href]) => <li key={href}><Link href={href} className="group flex items-center justify-between gap-3 px-5 py-3 text-[13.5px] transition-colors hover:bg-canvas"><span>{text(n)}</span><ChevronRight size={16} aria-hidden className="shrink-0 text-faint transition-transform group-hover:translate-x-0.5" /></Link></li>)}
             </ul>
@@ -269,5 +277,25 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         </div>
       </div>
     </>
+  );
+}
+
+/** The things people come here to do most, each only if their access level allows it. */
+function QuickActions({ may }: { may: (p: Permission) => boolean }) {
+  const actions = ([
+    ["Upload invoices", "/documents", FileUp, may("document:upload")],
+    ["Add subscription", "/subscriptions/new", Repeat, may("subscription:write")],
+    ["Add domain or hosting", "/domains/new", Globe, may("subscription:write")],
+    ["Record a payment", "/payments/new", Plus, may("payment:write")],
+  ] as const).filter((a) => a[3]);
+  return (
+    <nav aria-label="Quick actions" className="mb-6 flex flex-wrap gap-2">
+      {actions.map(([label, href, Icon]) => (
+        <Link key={href} href={href} className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-1.5 text-[13px] font-medium text-ink-2 transition-colors hover:border-[#C7D2FE] hover:bg-primary-soft hover:text-primary">
+          <Icon size={15} aria-hidden />{label}
+        </Link>
+      ))}
+      <SearchHint />
+    </nav>
   );
 }

@@ -2,7 +2,7 @@
 import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { actor, fail, ok, str, bool, opt, type ActionState } from "./runtime";
-import { inviteMember, changeMemberRole, setMemberSuspended, revokeInvitation } from "@/server/domain/team";
+import { inviteMember, changeMemberRole, setMemberSuspended, revokeInvitation, resetMemberMfa } from "@/server/domain/team";
 import { updateOrganizationSettings } from "@/server/domain/settings";
 import { createReference, renameReference, setReferenceArchived, REFERENCE_KINDS, type ReferenceKind } from "@/server/domain/reference";
 import { DomainError } from "@/server/domain/common";
@@ -39,6 +39,12 @@ export async function suspendAction(userId: string, suspended: boolean, _: Actio
   try { await setMemberSuspended(await actor("team:manage"), userId, suspended); } catch (e) { return fail(e); }
   refresh();
   return ok(suspended ? "Access suspended." : "Access restored.");
+}
+
+export async function resetMfaAction(userId: string, _: ActionState, _f: FormData): Promise<ActionState> {
+  try { await resetMemberMfa(await actor("team:manage"), userId); } catch (e) { return fail(e); }
+  refresh();
+  return ok("Two-step verification reset. They'll set it up again when they next sign in.");
 }
 
 export async function updateSettingsAction(_: ActionState, f: FormData): Promise<ActionState> {

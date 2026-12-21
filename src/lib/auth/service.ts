@@ -239,10 +239,7 @@ export async function confirmMfaEnrollment(token: string, code: string, meta: Me
   if (!user?.secret || user.enabled) throw new AuthError("policy", "Start MFA setup first.");
   if (verifyTotp(decryptSecret(user.secret), code) === null) throw new AuthError("invalid_code", "Invalid verification code.");
 
-  const recoveryCodes = Array.from({ length: 10 }, () => {
-    const raw = randomToken(8).toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(10, "x").slice(0, 10);
-    return `${raw.slice(0, 5)}-${raw.slice(5)}`;
-  });
+  const recoveryCodes = newRecoveryCodes();
   await db.transaction(async (tx) => {
     await tx.update(users).set({ mfaEnabled: true }).where(eq(users.id, ctx.userId));
     await tx.delete(mfaRecoveryCodes).where(eq(mfaRecoveryCodes.userId, ctx.userId));
@@ -250,6 +247,48 @@ export async function confirmMfaEnrollment(token: string, code: string, meta: Me
     await writeAudit(tx, { userId: ctx.userId, organizationId: ctx.organizationId, ip: meta.ip }, { action: "auth.mfa_enrolled" });
   });
   return { token: await upgradeSession(ctx, token, meta), recoveryCodes };
+}
+
+const RECOVERY_CODES = 10;
+function newRecoveryCodes(): string[] {
+  return Array.from({ length: RECOVERY_CODES }, () => {
+    const raw = randomToken(8).toLowerCase().replace(/[^a-z0-9]/g, "").padEnd(10, "x").slice(0, 10);
+    return `${raw.slice(0, 5)}-${raw.slice(5)}`;
+  });
+}
+
+export async function recoveryCodesLeft(userId: string): Promise<number> {
+  const rows = await db.select({ id: mfaRecoveryCodes.id }).from(mfaRecoveryCodes).where(and(eq(mfaRecoveryCodes.userId, userId), isNull(mfaRecoveryCodes.usedAt)));
+  return rows.length;
+}
+
+/** New recovery codes for yourself; the old ones stop working. Needs a current code from the app, not a recovery code. */
+export async function renewRecoveryCodes(sessionToken: string, code: string, meta: Meta = {}): Promise<string[]> {
+  const ctx = await resolveSession(sessionToken);
+  if (!ctx || ctx.mfaPending || !ctx.mfaEnabled) throw new AuthError("invalid_token", "Session expired. Sign in again.");
+  if (!(await rateLimit(`mfa:${ctx.userId}`, 10, 15 * 60))) throw new AuthError("rate_limited", "Too many attempts. Try again later.");
+  const [user] = await db.select({ secret: users.mfaSecretEnc }).from(users).where(eq(users.id, ctx.userId));
+  if (!/^\d{6}$/.test(code.trim()) || !user?.secret || verifyTotp(decryptSecret(user.secret), code.trim()) === null) {
+    throw new AuthError("invalid_code", "Enter the 6-digit code your authenticator app shows now.");
+  }
+  const codes = newRecoveryCodes();
+  await db.transaction(async (tx) => {
+    await tx.delete(mfaRecoveryCodes).where(eq(mfaRecoveryCodes.userId, ctx.userId));
+    await tx.insert(mfaRecoveryCodes).values(codes.map((c) => ({ userId: ctx.userId, codeHash: sha256(c) })));
+    await writeAudit(tx, { userId: ctx.userId, email: ctx.email, organizationId: ctx.organizationId, ip: meta.ip }, { action: "auth.recovery_codes_renewed" });
+  });
+  return codes;
+}
+
+/**
+ * Someone lost their phone and their recovery codes: forget their authenticator so they set up a new one at the next sign-in.
+ * Signs them out everywhere. Call inside the transaction that checked the caller may do it.
+ */
+export async function clearMfa(tx: DbOrTx, userId: string): Promise<void> {
+  await tx.update(users).set({ mfaEnabled: false, mfaSecretEnc: null, updatedAt: sql`now()` }).where(eq(users.id, userId));
+  await tx.delete(mfaRecoveryCodes).where(eq(mfaRecoveryCodes.userId, userId));
+  await tx.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+  await revokeTrustedDevices(tx, userId);
 }
 
 // ── Invitations (invitation-only accounts) ───────────────────────────────────

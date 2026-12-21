@@ -1,12 +1,15 @@
 import type { Metadata } from "next";
 import { Check, Minus } from "lucide-react";
 import { requirePageSession } from "@/lib/auth/guard";
-import { listTrustedDevices } from "@/lib/auth/service";
+import { listTrustedDevices, recoveryCodesLeft } from "@/lib/auth/service";
+import { NewPassword } from "@/components/auth/NewPassword";
+import { PasswordInput } from "@/components/auth/PasswordInput";
+import { RecoveryCodes } from "./RecoveryCodes";
 import { deviceToken } from "@/lib/auth/session";
 import { formatDate } from "@/lib/dates";
 import { ROLE_HELP } from "@/lib/format";
 import { hasPermission, ROLE_LABELS, type Permission } from "@/lib/rbac";
-import { changePasswordAction, forgetDeviceAction } from "@/server/actions/account";
+import { changePasswordAction, forgetDeviceAction, renewRecoveryCodesAction } from "@/server/actions/account";
 import { ActionForm, ConfirmAction } from "@/components/forms/ActionForm";
 import { EmptyState, Field, Input, PageHeader, Panel, PanelHeader } from "@/components/ui/primitives";
 import { Badge } from "@/components/ui/status";
@@ -30,7 +33,7 @@ function deviceName(ua: string | null): string {
 
 export default async function AccountPage() {
   const s = await requirePageSession();
-  const devices = await listTrustedDevices(s.userId, await deviceToken());
+  const [devices, left] = await Promise.all([listTrustedDevices(s.userId, await deviceToken()), recoveryCodesLeft(s.userId)]);
   const day = (d: Date) => formatDate(d.toISOString());
   return (
     <>
@@ -70,14 +73,19 @@ export default async function AccountPage() {
           <PanelHeader title="Password" description="Changing it signs you out on every other device." />
           <ActionForm action={changePasswordAction} submitLabel="Change password" resetOnSuccess className="p-5">
             <input type="text" name="username" autoComplete="username" value={s.email} readOnly hidden />
-            <Field label="Current password" htmlFor="current"><Input id="current" name="current" type="password" autoComplete="current-password" required maxLength={256} /></Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="New password" htmlFor="password"><Input id="password" name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={256} /></Field>
+            <Field label="Current password" htmlFor="current"><PasswordInput id="current" name="current" autoComplete="current-password" required maxLength={256} /></Field>
+            <div className="grid items-start gap-4 sm:grid-cols-2">
+              <Field label="New password" htmlFor="password"><NewPassword /></Field>
               <Field label="Confirm new password" htmlFor="confirm"><Input id="confirm" name="confirm" type="password" autoComplete="new-password" required maxLength={256} /></Field>
             </div>
-            <p className="-mt-2 text-[12.5px] text-muted">At least 12 characters, using three of: lowercase, uppercase, digits, symbols.</p>
           </ActionForm>
         </Panel>
+        {s.mfaEnabled && (
+          <Panel>
+            <PanelHeader title="Recovery codes" description={`${left} of 10 left. Each one lets you sign in once without your phone.${left <= 3 ? " Make new ones soon." : ""}`} />
+            <RecoveryCodes action={renewRecoveryCodesAction} />
+          </Panel>
+        )}
       </div>
     </>
   );

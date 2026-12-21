@@ -5,7 +5,7 @@ import { writeAudit } from "@/lib/audit";
 import { log } from "@/lib/logger";
 import { getMailer, invitationMail } from "@/lib/mailer";
 import { assignableRoles, ROLES, ROLE_LABELS, type UserRole } from "@/lib/rbac";
-import { createInvitation, revokeTrustedDevices } from "@/lib/auth/service";
+import { clearMfa, createInvitation, revokeTrustedDevices } from "@/lib/auth/service";
 import { type Actor, DomainError, assertCan, auditActor } from "./common";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -117,5 +117,19 @@ export async function setMemberSuspended(actor: Actor, userId: string, suspended
       await revokeTrustedDevices(tx, userId);
     }
     await writeAudit(tx, auditActor(actor), { action: suspended ? "team.suspend" : "team.reactivate", resourceType: "membership", resourceId: m.id, before: { status: m.status }, after: { status: next } });
+  });
+}
+
+/** For someone who lost both their phone and their recovery codes. They set up a new authenticator at the next sign-in. */
+export async function resetMemberMfa(actor: Actor, userId: string): Promise<void> {
+  assertCan(actor, "team:manage");
+  if (userId === actor.userId) throw new DomainError("conflict", "You can't reset your own two-step verification. Ask another administrator.");
+  await db.transaction(async (tx) => {
+    const m = await lockMembership(tx, actor, userId);
+    if (m.role === "owner" && actor.role !== "owner") throw new DomainError("forbidden", "Only a super admin can reset a super admin's two-step verification.");
+    const [u] = await tx.select({ mfaEnabled: users.mfaEnabled }).from(users).where(eq(users.id, userId));
+    if (!u?.mfaEnabled) throw new DomainError("conflict", "Two-step verification isn't set up for this person.");
+    await clearMfa(tx, userId);
+    await writeAudit(tx, auditActor(actor), { action: "team.mfa_reset", resourceType: "membership", resourceId: m.id });
   });
 }

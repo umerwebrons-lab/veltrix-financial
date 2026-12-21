@@ -1,9 +1,10 @@
 "use client";
 import { useState } from "react";
-import { Menu, X, LogOut, Bell, UserRound } from "lucide-react";
+import { Menu, X, LogOut, Bell, UserRound, Search } from "lucide-react";
 import Link from "next/link";
 import { LogoMark } from "@/components/ui/primitives";
 import { Sidebar } from "./Sidebar";
+import { QuickSearch } from "./QuickSearch";
 import type { NavGroup } from "./nav";
 
 type Props = {
@@ -40,6 +41,11 @@ export function AppFrame({ groups, orgName, user, unread, logout, children }: Pr
         <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-line bg-canvas/85 px-4 backdrop-blur sm:px-6">
           <button className="rounded p-1.5 text-ink-2 hover:bg-wash lg:hidden" onClick={() => setOpen(true)} aria-label="Open navigation"><Menu size={20} /></button>
           <Link href="/" className="rounded-[var(--radius-control)] lg:hidden" aria-label="Veltrix, dashboard"><LogoMark size={28} /></Link>
+          <button type="button" onClick={() => window.dispatchEvent(new Event("veltrix:search"))}
+            className="group flex h-9 min-w-0 items-center gap-2.5 rounded-[var(--radius-control)] border border-line bg-surface px-3 text-[13.5px] text-muted transition-colors hover:border-faint sm:w-72" aria-label="Search (Ctrl+K)">
+            <Search size={16} aria-hidden className="shrink-0" /><span className="hidden truncate sm:inline">Search</span>
+            <kbd className="ml-auto hidden rounded border border-line bg-canvas px-1.5 font-mono text-[11px] sm:block">Ctrl K</kbd>
+          </button>
           <div className="flex-1" />
           <Link href="/notifications" className="relative rounded-[var(--radius-control)] p-2 text-ink-2 hover:bg-wash" aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}>
             <Bell size={18} />
@@ -68,6 +74,7 @@ export function AppFrame({ groups, orgName, user, unread, logout, children }: Pr
           </div>
         </header>
         <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-7 sm:px-6 lg:px-8">{children}</main>
+        <QuickSearch groups={groups} />
       </div>
     </div>
   );

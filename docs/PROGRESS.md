@@ -135,9 +135,24 @@ Owner decision: invoices are added after they've been paid, so they must never s
 - Branded "Page not found" and error pages. Unused starter images removed.
 - `npm test`: 403 tests. `npm run test:e2e`: 48 tests in 7 flows; `account-flow.spec.ts` (10) needs `E2E_ACCOUNT_INVITE_TOKEN` and `E2E_ACCOUNT_EMAIL`, its e-mail part also `E2E_SMTP_PORT`.
 - E-mail was sent over a real SMTP connection to a test server on this computer; a real provider hasn't been tried.
-- Known limit: someone who loses both their phone and their recovery codes can't reset two-step verification themselves.
+- Known limit (fixed 2026-12-22): someone who lost both their phone and their recovery codes couldn't reset two-step verification.
 
 ## Deployment from GitHub to cPanel: prepared, switched off (2026-12-19)
 - Workflow "Check and deploy", release packing, activation with automatic rollback, and a rehearsal on Linux with PostgreSQL 17 in every run (`CPANEL.md`). Never run on the real hosting account.
 - Bugs found by the rehearsal and fixed: background jobs and OCR were missing packages in production builds; the OCR gap also affected the Docker image.
 - Waiting for the owner's choice of database and access: see `HANDOFF.md`.
+
+## Search, two-step recovery, new sign-in screens ✅ (2026-12-22)
+- Search anything with Ctrl+K (⌘K on a Mac) or the search box in the top bar: pages, vendors, subscriptions, invoices, domains and hosting. Results come only from your own organization and only include what your access level can open.
+- Lost phone: an administrator can now reset a teammate's two-step verification on `/team`. That signs them out everywhere, and they set it up again at their next sign-in. Only a super admin can reset another super admin, and nobody can reset their own. You can get new recovery codes on `/account` with a code from your app. The sign-in code screen has a "Use a recovery code" option. This closes the known limit above.
+- New sign-in, invitation and password screens:
+  - a show/hide button and a Caps Lock warning on password fields;
+  - a strength meter with the password rules ticked off as you type;
+  - six boxes for the code;
+  - a 3D picture that turns as you move the mouse.
+- Dashboard:
+  - a personal greeting and buttons for common tasks;
+  - each summary card opens its list;
+  - "Needs attention" shows a count.
+- Every page change shows a loading outline straight away. With the production build, pages respond in about 0.25 s once the app is warm.
+- `npm test`: 407 tests. Browser tests: 47 passed, 1 skipped.

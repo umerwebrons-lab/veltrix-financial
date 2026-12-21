@@ -93,6 +93,15 @@
   .count-up[data-shown]::after { content: attr(data-shown); position: absolute; inset: 0; -webkit-text-fill-color: currentcolor; }
 }
 dialog[open] { animation: pop 180ms ease-out; }
+/* Sign-in pages: a faint ledger grid behind the form, dots behind the scene. Texture, not decoration: both stay near the background colour. */
+.auth-grid { background-image: linear-gradient(rgb(15 23 42 / 0.035) 1px, transparent 1px), linear-gradient(90deg, rgb(15 23 42 / 0.035) 1px, transparent 1px); background-size: 32px 32px; background-position: -1px -1px; }
+.auth-dots { background-image: radial-gradient(rgb(79 70 229 / 0.14) 1px, transparent 1px); background-size: 18px 18px; }
+/* Hover lift for cards that open something. */
+.lift { transition: transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease; }
+.lift:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); border-color: #C7D2FE; }
+/* Skeletons while a page loads. */
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.skeleton { background: linear-gradient(90deg, var(--color-wash) 25%, #E9EEF5 50%, var(--color-wash) 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; border-radius: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
   .sway { animation: none; }

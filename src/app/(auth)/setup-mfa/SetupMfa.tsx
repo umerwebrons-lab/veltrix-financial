@@ -1,6 +1,7 @@
 "use client";
 import { useActionState, useEffect, useState } from "react";
-import { Field, Input, FormError, ButtonLink } from "@/components/ui/primitives";
+import { Field, FormError, ButtonLink } from "@/components/ui/primitives";
+import { CodeInput } from "@/components/auth/CodeInput";
 import { confirmMfaAction, startMfaSetup } from "../actions";
 import { RememberDevice } from "../RememberDevice";
 import { SubmitButton } from "../SubmitButton";
@@ -51,7 +52,7 @@ export function SetupMfa({ alreadyEnabled }: { alreadyEnabled: boolean }) {
       </ol>
       <FormError message={state?.error} />
       <Field label="Verification code" htmlFor="code">
-        <Input id="code" name="code" inputMode="numeric" autoComplete="one-time-code" required maxLength={6} className="font-mono text-[16px] tracking-[0.3em]" />
+        <CodeInput />
       </Field>
       <RememberDevice />
       <SubmitButton pendingLabel="Turning on…">Turn on two-step verification</SubmitButton>

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { requirePageSession } from "@/lib/auth/guard";
 import { listMembers, listOpenInvitations } from "@/server/domain/team";
-import { inviteAction, revokeInviteAction, changeRoleAction, suspendAction } from "@/server/actions/admin";
+import { inviteAction, revokeInviteAction, changeRoleAction, suspendAction, resetMfaAction } from "@/server/actions/admin";
 import { assignableRoles, ROLE_LABELS, type UserRole } from "@/lib/rbac";
 import { ROLE_HELP } from "@/lib/format";
 import { formatDate } from "@/lib/dates";
@@ -47,9 +47,12 @@ export default async function TeamPage() {
                   <Td>{m.mfaEnabled ? <Badge tone="paid">On</Badge> : <Badge tone="warning">Not set up</Badge>}</Td>
                   <Td className="text-ink-2">{m.lastLoginAt ? formatDate(m.lastLoginAt.toISOString()) : "Never"}</Td>
                   <Td className="text-right">
+                    <div className="flex flex-wrap justify-end gap-1">
+                    {editable && m.mfaEnabled && <ConfirmAction action={resetMfaAction.bind(null, m.userId)} label="Reset two-step" variant="ghost" title={`Reset two-step verification for ${m.email}?`} body="Only if they lost both their phone and their recovery codes. They're signed out everywhere and set up a new authenticator at the next sign-in." />}
                     {editable && (m.status === "active"
                       ? <ConfirmAction action={suspendAction.bind(null, m.userId, true)} label="Suspend" variant="ghost" danger title={`Suspend ${m.email}?`} body="They're signed out everywhere and can't sign in until restored." />
                       : <ConfirmAction action={suspendAction.bind(null, m.userId, false)} label="Restore" variant="secondary" title={`Restore access for ${m.email}?`} />)}
+                    </div>
                   </Td>
                 </Tr>
               );

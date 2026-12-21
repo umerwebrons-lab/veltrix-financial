@@ -17,7 +17,7 @@ describe("every entry point checks who's asking", () => {
   it("finds the server actions", () => { expect(actions.length).toBeGreaterThanOrEqual(9); });
   it.each(actions)("%s", (f) => {
     // Only someone's own notifications, devices and password need no particular permission.
-    const own = ["openNotificationAction", "markAllReadAction", "forgetDeviceAction", "changePasswordAction"];
+    const own = ["openNotificationAction", "markAllReadAction", "forgetDeviceAction", "changePasswordAction", "renewRecoveryCodesAction"];
     for (const { name, code } of functions(read(f))) {
       const check = /\b(?:actor|authorize)\((?:"([a-z]+:[a-z]+)")?\)/.exec(code);
       expect(check, `${name} has no permission check`).not.toBeNull();
